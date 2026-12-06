@@ -1,8 +1,11 @@
 streamlit
 xgboost
+lightgbm
 pandas
 numpy
 beautifulsoup4
 lxml
 html5lib
 scikit-learn
+scipy
+requests

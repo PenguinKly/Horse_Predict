@@ -1,400 +1,692 @@
-import streamlit as st
-import pandas as pd
-import numpy as np
-import xgboost as xgb
-import requests
-import io
-from bs4 import BeautifulSoup
-import re
+import html
+import os
 import warnings
+from datetime import date, datetime
 
-warnings.filterwarnings('ignore')
+import pandas as pd
+import streamlit as st
+
+warnings.filterwarnings("ignore")
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+os.chdir(BASE_DIR)
+
+from app import (
+    _detect_hk_venue,
+    api_get_status,
+    api_get_weights,
+    api_predict_hk,
+    api_predict_jp,
+)
+from backtest_ai import run_single_day_backtest
+from racing_engine import create_http_session
 
 st.set_page_config(
-    page_title="賽馬 AI 戰術預測系統 (17維度矩陣版)",
-    page_icon="🐎",
-    layout="wide"
+    page_title="TurfQuant AI · 港日賽馬量化決策",
+    page_icon="🏇",
+    layout="wide",
+    initial_sidebar_state="collapsed",
 )
 
-# 初始化 session_state 用來保存當前啟動的功能狀態
-if 'action' not in st.session_state:
-    st.session_state['action'] = None
+# ===== 手機優先暗黑量化風格 CSS =====
+st.markdown(
+    """
+<style>
+  .block-container {
+    padding-top: 1.1rem !important;
+    padding-bottom: 2.5rem !important;
+    max-width: 1180px;
+  }
+  @media (max-width: 768px) {
+    .block-container {
+      padding-left: 0.75rem !important;
+      padding-right: 0.75rem !important;
+      padding-top: 0.75rem !important;
+    }
+    h1 { font-size: 1.35rem !important; }
+    h2 { font-size: 1.15rem !important; }
+    h3 { font-size: 1.02rem !important; }
+  }
+  .tq-hero {
+    background: linear-gradient(135deg, rgba(16,185,129,0.16), rgba(59,130,246,0.12));
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 16px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+  }
+  .tq-hero-title {
+    font-size: 1.25rem;
+    font-weight: 800;
+    color: #f8fafc;
+    margin: 0;
+  }
+  .tq-hero-sub {
+    font-size: 0.82rem;
+    color: #94a3b8;
+    margin-top: 4px;
+  }
+  .tq-card {
+    background: #161c2c;
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 14px;
+    padding: 14px;
+    margin-bottom: 12px;
+  }
+  .tq-race-hdr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 10px;
+  }
+  .tq-race-title {
+    font-size: 1.05rem;
+    font-weight: 800;
+    color: #f8fafc;
+  }
+  .tq-meta {
+    font-size: 0.80rem;
+    color: #94a3b8;
+  }
+  .tq-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    margin-right: 4px;
+    margin-bottom: 2px;
+  }
+  .b-hk { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.35); }
+  .b-jp { background: rgba(244,63,94,0.18); color: #fb7185; border: 1px solid rgba(244,63,94,0.35); }
+  .b-g1 { background: rgba(245,158,11,0.22); color: #fbbf24; border: 1px solid rgba(245,158,11,0.45); }
+  .b-dirt { background: rgba(180,83,9,0.25); color: #fdba74; border: 1px solid rgba(251,146,60,0.4); }
+  .b-blue { background: rgba(59,130,246,0.18); color: #60a5fa; border: 1px solid rgba(59,130,246,0.35); }
+  .b-red { background: rgba(239,68,68,0.18); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }
 
-def clean_person_name(val):
-    return re.sub(r'\(.*?\)', '', str(val)).strip()
+  .tq-strat {
+    background: #1c2438;
+    border-left: 3px solid #10b981;
+    border-radius: 10px;
+    padding: 10px 12px;
+    margin: 8px 0 12px;
+    font-size: 0.86rem;
+    line-height: 1.55;
+    color: #e2e8f0;
+  }
+  .tq-strat-jp { border-left-color: #f43f5e; }
 
-def extract_rating(val):
-    nums = re.findall(r'\d+', str(val))
-    return float(nums[0]) if nums else 52.0
+  .tq-runner {
+    background: #111622;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 12px;
+    padding: 11px 12px;
+    margin-bottom: 8px;
+  }
+  .tq-runner-top1 {
+    border-color: rgba(16,185,129,0.50);
+    background: linear-gradient(135deg, rgba(16,185,129,0.10), #111622 65%);
+  }
+  .tq-runner-top1-jp {
+    border-color: rgba(244,63,94,0.50);
+    background: linear-gradient(135deg, rgba(244,63,94,0.10), #111622 65%);
+  }
+  .tq-runner-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .tq-horse-name {
+    font-size: 0.98rem;
+    font-weight: 800;
+    color: #f8fafc;
+  }
+  .tq-stats-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 6px;
+    margin-top: 8px;
+  }
+  .tq-stat-box {
+    background: rgba(255,255,255,0.03);
+    border-radius: 8px;
+    padding: 5px 6px;
+    text-align: center;
+  }
+  .tq-stat-lbl { font-size: 0.68rem; color: #8a99b5; }
+  .tq-stat-val { font-size: 0.88rem; font-weight: 800; color: #f1f5f9; }
+  .tq-shap {
+    margin-top: 7px;
+    font-size: 0.74rem;
+    line-height: 1.5;
+  }
+  .tq-pro { color: #34d399; margin-right: 8px; }
+  .tq-con { color: #f87171; margin-right: 8px; }
 
-def extract_horse_no(val):
-    nums = re.findall(r'\d+', str(val))
-    return int(nums[0]) if nums else 0
+  .tq-exotic-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 6px;
+  }
+  .tq-exotic-chip {
+    background: rgba(245,158,11,0.12);
+    border: 1px solid rgba(245,158,11,0.32);
+    color: #fde68a;
+    border-radius: 8px;
+    padding: 4px 8px;
+    font-size: 0.78rem;
+  }
+  .tq-pace-box {
+    position: relative;
+    height: 185px;
+    background: linear-gradient(90deg, rgba(16,185,129,0.10) 0%, rgba(15,23,42,0.5) 50%, rgba(59,130,246,0.10) 100%);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 12px;
+    margin-top: 6px;
+    overflow: hidden;
+  }
+  .tq-pace-lbl {
+    position: absolute;
+    font-size: 0.68rem;
+    color: #94a3b8;
+    font-weight: 700;
+  }
+  .tq-pace-dot {
+    position: absolute;
+    transform: translate(-50%, -50%);
+    padding: 2px 6px;
+    border-radius: 999px;
+    font-size: 0.70rem;
+    font-weight: 800;
+    white-space: nowrap;
+    box-shadow: 0 2px 8px rgba(0,0,0,0.45);
+  }
+  .tq-banner {
+    background: rgba(59,130,246,0.12);
+    border: 1px solid rgba(59,130,246,0.32);
+    border-radius: 12px;
+    padding: 10px 12px;
+    margin-bottom: 10px;
+    font-size: 0.85rem;
+    color: #dbeafe;
+  }
+  .tq-banner-warn {
+    background: rgba(245,158,11,0.14);
+    border-color: rgba(245,158,11,0.40);
+    color: #fef3c7;
+  }
+  .tq-banner-ok {
+    background: rgba(16,185,129,0.14);
+    border-color: rgba(16,185,129,0.40);
+    color: #d1fae5;
+  }
+</style>
+""",
+    unsafe_allow_html=True,
+)
 
-@st.cache_resource
-def load_ai_model():
-    model = xgb.XGBRanker()
-    try: model.load_model("horse_racing_ai_model.json")
-    except: pass
-    return model
+WAKU_COLORS = {
+    1: ("#f8fafc", "#0f172a"),
+    2: ("#1e293b", "#f8fafc"),
+    3: ("#dc2626", "#ffffff"),
+    4: ("#2563eb", "#ffffff"),
+    5: ("#eab308", "#0f172a"),
+    6: ("#16a34a", "#ffffff"),
+    7: ("#ea580c", "#ffffff"),
+    8: ("#ec4899", "#ffffff"),
+}
 
-@st.cache_data
-def load_memory_databases():
+
+def _esc(val) -> str:
+    return html.escape(str(val)) if val is not None else ""
+
+
+def _fmt_odds(val) -> str:
+    if val is None:
+        return "--"
     try:
-        history_db = pd.read_csv("advanced_features.csv")
-        horse_mem = history_db.drop_duplicates(subset=['馬匹編號'], keep='last').set_index('馬匹編號')
-    except: horse_mem = pd.DataFrame()
-    try: jockey_db = pd.read_csv("jockey_stats.csv").set_index('騎師')
-    except: jockey_db = pd.DataFrame(columns=['勝率'])
-    try: trainer_db = pd.read_csv("trainer_stats.csv").set_index('練馬師')
-    except: trainer_db = pd.DataFrame(columns=['勝率'])
-    try: hj_dict = pd.read_csv("horse_jockey_stats.csv").set_index(['馬匹編號', '騎師'])['勝率'].to_dict()
-    except: hj_dict = {}
-    try: hv_dict = pd.read_csv("horse_venue_stats.csv").set_index(['馬匹編號', '場地'])['勝率'].to_dict()
-    except: hv_dict = {}
-    try: hd_dict = pd.read_csv("horse_distance_stats.csv").set_index(['馬匹編號', '途程_數值'])['勝率'].to_dict()
-    except: hd_dict = {}
-    return horse_mem, jockey_db, trainer_db, hj_dict, hv_dict, hd_dict
+        return f"{float(val):.1f}"
+    except Exception:
+        return "--"
 
-def fetch_race_cards(date_str, venue_str, ignore_jockey=False):
-    headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/119.0.0.0 Safari/537.36'}
-    session = requests.Session()
-    
-    entries_url = f"https://racing.hkjc.com/zh-hk/local/information/entries?racedate={date_str}"
-    name_to_id = {}
+
+def _fmt_ev(val) -> str:
+    if val is None:
+        return "--"
     try:
-        res_entries = session.get(entries_url, headers=headers, timeout=5)
-        soup = BeautifulSoup(res_entries.text, 'html.parser')
-        for link in soup.find_all('a', href=True):
-            if "horse?horseid=" in link['href']:
-                h_name = link.text.strip()
-                if h_name: name_to_id[h_name] = link['href'].split("=")[-1]
-    except: pass
+        v = float(val)
+        color = "#34d399" if v >= 1.06 else ("#fbbf24" if v >= 0.95 else "#94a3b8")
+        return f"<span style='color:{color}'>{v:.2f}</span>"
+    except Exception:
+        return "--"
 
-    model = load_ai_model()
-    horse_memory, jockey_db, trainer_db, hj_dict, hv_dict, hd_dict = load_memory_databases()
-    predictions_list = []
-    
-    for race_no in range(1, 12):
-        url = f"https://racing.hkjc.com/racing/information/Chinese/Racing/RaceCard.aspx?RaceDate={date_str}&Racecourse={venue_str}&RaceNo={race_no}"
-        try:
-            res = session.get(url, headers=headers, timeout=5)
-            if "找不到" in res.text or "沒有賽事" in res.text: continue
-            
-            current_dist = 1200
-            dist_match = re.search(r'(\d{4})\s*米', res.text)
-            if dist_match: current_dist = int(dist_match.group(1))
 
-            tables = pd.read_html(io.StringIO(res.text))
-            target_tbl = next((tbl for tbl in tables if ('馬名' in str(tbl.columns) or '馬匹' in str(tbl.columns)) and '檔位' in str(tbl.columns)), None)
-            
-            if target_tbl is not None:
-                df_race = target_tbl.copy()
-                if isinstance(df_race.columns, pd.MultiIndex): df_race.columns = df_race.columns.get_level_values(-1)
-                df_race.columns = [str(col).replace(' ', '').replace('\n', '') for col in df_race.columns]
-                
-                if '馬名' in df_race.columns: df_race.rename(columns={'馬名': '馬匹'}, inplace=True)
-                if '配磅' in df_race.columns: df_race.rename(columns={'配磅': '負磅'}, inplace=True)
-                
-                horse_no_col = next((c for c in df_race.columns if '馬號' in str(c) or 'NO' in str(c).upper()), df_race.columns[0])
-                df_race['馬號'] = df_race[horse_no_col].apply(extract_horse_no)
-                df_race['檔位'] = pd.to_numeric(df_race['檔位'], errors='coerce')
-                df_race['負磅'] = pd.to_numeric(df_race['負磅'], errors='coerce')
-                rating_col = [c for c in df_race.columns if '評分' in c]
-                df_race['評分'] = df_race[rating_col[0]].apply(extract_rating) if rating_col else 52.0
-                df_race['騎師_清理'] = df_race['騎師'].apply(clean_person_name) if '騎師' in df_race.columns else '未知'
-                df_race['練馬師_清理'] = df_race['練馬師'].apply(clean_person_name) if '練馬師' in df_race.columns else '未知'
-                
-                df_race = df_race.dropna(subset=['檔位', '負磅'])
-                df_race = df_race[df_race['馬號'] > 0]
-                
-                race_avg_rating = df_race['評分'].mean()
-                race_features, horse_info = [], []
-                
-                for _, row in df_race.iterrows():
-                    h_id = name_to_id.get(row['馬匹'], "")
-                    rating, jockey, trainer = row['評分'], row.get('騎師_清理', '未知'), row.get('練馬師_清理', '未知')
-                    
-                    j_w = jockey_db.loc[jockey, '勝率'] if jockey in jockey_db.index else 0.08
-                    t_w = trainer_db.loc[trainer, '勝率'] if trainer in trainer_db.index else 0.08
-                    hj_w = hj_dict.get((h_id, jockey), 0.08)
-                    if ignore_jockey: j_w, t_w, hj_w = 0.08, 0.08, 0.08
-                    
-                    rating_db, r_rank, h_win, l_rating, p_rank, a_last, l_margin, r_style = 52.0, 7.0, 0.08, 52.0, 7.0, 7.0, 5.0, 7.0
-                    if h_id in horse_memory.index:
-                        mem = horse_memory.loc[h_id]
-                        rating_db, r_rank, h_win = mem.get('評分_數值', 52.0), mem.get('近三仗平均名次', 7.0), mem.get('歷史勝率', 0.08)
-                        l_rating, p_rank, a_last = mem.get('評分_數值', rating), mem.get('上仗名次', 7.0), mem.get('名次_數值', 7.0)
-                        l_margin, r_style = mem.get('頭馬距離_數值', 5.0), mem.get('近三仗早段走位', 7.0)
-                        
-                    features = {
-                        '檔位_數值': row['檔位'], '負磅_數值': row['負磅'], '休賽天數': 30.0, '體重變化': 0.0,
-                        '近三仗平均名次': r_rank, '歷史勝率': h_win, '評分_數值': rating, '騎師勝率': float(j_w), '練馬師勝率': float(t_w), 
-                        '人馬合作勝率': float(hj_w), '升降班幅度': rating - l_rating, '相對場次優勢': rating - race_avg_rating,
-                        '近況動能': float(p_rank - a_last), '同地勝率': float(hv_dict.get((h_id, venue_str), 0.08)), 
-                        '同程勝率': float(hd_dict.get((h_id, current_dist), 0.08)), '上仗頭馬距離': float(l_margin), '近況跑法': float(r_style)
-                    }
-                    race_features.append(features)
-                    
-                    ability_score = (rating + h_win * 100) / 2
-                    jt_score = (j_w + t_w) * 500
-                    venue_dist_score = (hv_dict.get((h_id, venue_str), 0.08) + hd_dict.get((h_id, current_dist), 0.08)) * 500
-                    
-                    horse_info.append({
-                        '場次': f"第 {race_no} 場", '馬號': int(row['馬號']), '馬匹': row['馬匹'], '騎師': jockey, 
-                        '檔位': int(row['檔位']), '負磅': row['負磅'], '評分': rating,
-                        '實力分': ability_score, '騎練分': jt_score, '同場往績': venue_dist_score
-                    })
-                
-                if race_features:
-                    raw_scores = model.predict(pd.DataFrame(race_features))
-                    win_probs = np.exp((raw_scores - np.max(raw_scores)) / 0.5) / np.sum(np.exp((raw_scores - np.max(raw_scores)) / 0.5))
-                    for i, info in enumerate(horse_info):
-                        info['勝率'] = win_probs[i]
-                        info['AI 戰力指數'] = round(win_probs[i] * 100, 1)
-                        info['AI預測勝率(%)'] = round(win_probs[i] * 100, 2)
-                        predictions_list.append(info)
-        except: pass
-    return pd.DataFrame(predictions_list) if predictions_list else pd.DataFrame()
-
-def get_level(val, low_th, high_th):
-    if val >= high_th: return "🟢 高"
-    elif val <= low_th: return "🔴 低"
-    else: return "🟡 中"
-
-def get_stars(prob):
-    if prob >= 0.20: return "⭐⭐⭐⭐"
-    elif prob >= 0.12: return "⭐⭐⭐"
-    elif prob >= 0.06: return "⭐⭐"
-    else: return "⭐"
-
-# --- UI 介面設計 ---
-st.title("🐎 賽馬 AI 戰術預測系統 (17維度矩陣版)")
-st.markdown("基於 XGBRanker 機器學習，結合 **17 維度終極特徵**，並提供專業級的**單場多維度能力矩陣對比**。")
-st.divider()
-
-st.subheader("🗓️ 設定目標賽事")
-col1, col2 = st.columns(2)
-
-with col1:
-    target_date = st.text_input("賽事日期 (格式: YYYY/MM/DD)", value="2026/10/01")
-with col2:
-    venue = st.selectbox("賽事場地", options=["ST (沙田)", "HV (跑馬地)"])
-    venue_code = venue.split(" ")[0]
-
-ignore_jockey = st.checkbox("🚫 忽視騎師權重 (純馬匹實力模式)", value=False)
-if ignore_jockey:
-    st.warning("已啟動「忽視騎師權重」模式：騎師與練馬師的勝率影響力已歸零。")
-
-col_btn1, col_btn2, col_btn3, col_btn4 = st.columns(4)
-
-with col_btn1:
-    if st.button("🚀 實戰預測", use_container_width=True): st.session_state['action'] = "predict"
-with col_btn2:
-    if st.button("📊 單日回測", use_container_width=True): st.session_state['action'] = "backtest"
-with col_btn3:
-    if st.button("🎯 策略推薦", use_container_width=True): st.session_state['action'] = "recommend"
-with col_btn4:
-    if st.button("📋 單場能力矩陣", use_container_width=True): st.session_state['action'] = "matrix"
-
-st.divider()
-
-action = st.session_state['action']
-
-if action == "predict":
-    with st.spinner("AI 正在連線賽馬會，進行 17 維度運算..."):
-        df_pred = fetch_race_cards(target_date, venue_code, ignore_jockey)
-        if df_pred.empty:
-            st.error(f"無法抓取 {target_date} 的排位表。可能是日期錯誤或賽事尚未公佈。")
+def _render_pace_map_html(pace_map: dict, is_jp: bool = False) -> str:
+    if not pace_map or not pace_map.get("points"):
+        return ""
+    dots = []
+    for pt in pace_map["points"]:
+        rk = pt.get("rank", 9)
+        if rk == 1:
+            bg, fg = ("#f43f5e", "#fff") if is_jp else ("#10b981", "#052e16")
+        elif rk <= 3:
+            bg, fg = "#f59e0b", "#1e1b4b"
+        elif rk <= 5:
+            bg, fg = "#3b82f6", "#ffffff"
         else:
-            st.success("預測運算完成！")
-            for name, group in sorted(df_pred.groupby('場次'), key=lambda x: int(x[0].replace('第 ', '').replace(' 場', ''))):
-                st.markdown(f"### 🏆 [ {name} ] AI 排序推薦前四名")
-                display_df = group.sort_values(by='勝率', ascending=False).head(4)
-                st.dataframe(display_df[['馬號', '馬匹', '騎師', '檔位', '負磅', '評分', 'AI預測勝率(%)']], hide_index=True, use_container_width=True)
+            bg, fg = "#334155", "#cbd5e1"
+        label = f"#{pt['horse_no']}"
+        if rk <= 3:
+            label += f" {str(pt['name'])[:4]}"
+        dots.append(
+            f"<div class='tq-pace-dot' style='left:{pt['x']}%;top:{pt['y']}%;background:{bg};color:{fg};'>"
+            f"{_esc(label)}</div>"
+        )
+    regime = _esc(pace_map.get("regime", ""))
+    return (
+        f"<div style='font-size:0.80rem;color:#cbd5e1;margin-bottom:4px;'>{regime}</div>"
+        "<div class='tq-pace-box'>"
+        "<div class='tq-pace-lbl' style='left:8px;top:6px;'>⬅️ 領放 · 內欄</div>"
+        "<div class='tq-pace-lbl' style='right:8px;top:6px;'>後追 · 內欄 ➡️</div>"
+        "<div class='tq-pace-lbl' style='left:8px;bottom:6px;'>⬅️ 領放 · 外疊</div>"
+        "<div class='tq-pace-lbl' style='right:8px;bottom:6px;'>後追 · 外疊 ➡️</div>"
+        + "".join(dots)
+        + "</div>"
+    )
 
-elif action == "backtest":
-    st.subheader(f"📊 單日歷史回測報告 (17維度) - {target_date} ({venue_code})")
-    with st.spinner("正在讀取歷史賽果並執行高速回測分析..."):
-        model = load_ai_model()
-        horse_memory, jockey_db, trainer_db, hj_dict, hv_dict, hd_dict = load_memory_databases()
-        session = requests.Session()
-        headers = {'User-Agent': 'Mozilla/5.0'}
-        
-        total_races, ai_top1_hit, ai_top3_catch_win, exact_match_count = 0, 0, 0, 0
-        ai_top4_catch_counts = []
-        
-        for race_no in range(1, 12):
-            url = f"https://racing.hkjc.com/racing/information/Chinese/Racing/LocalResults.aspx?RaceDate={target_date}&Racecourse={venue_code}&RaceNo={race_no}"
+
+def _render_runner_card(r: dict, is_jp: bool = False) -> str:
+    rk = r.get("rank", 99)
+    rank_icon = {1: "🥇", 2: "🥈", 3: "🥉", 4: "4️⃣"}.get(rk, f"#{rk}")
+    top_cls = ("tq-runner-top1-jp" if is_jp else "tq-runner-top1") if rk == 1 else ""
+
+    waku_html = ""
+    if is_jp and r.get("waku"):
+        bg, fg = WAKU_COLORS.get(int(r["waku"]), ("#475569", "#fff"))
+        waku_html = (
+            f"<span style='display:inline-block;padding:1px 6px;border-radius:5px;"
+            f"background:{bg};color:{fg};font-size:0.72rem;font-weight:800;margin-right:5px;'>"
+            f"{int(r['waku'])}枠</span>"
+        )
+
+    badges = []
+    if r.get("smart_money"):
+        badges.append("<span class='tq-badge b-g1'>⚡落飛異動</span>")
+    if r.get("strong_jockey_up"):
+        badges.append("<span class='tq-badge b-blue'>🏇騎師強配</span>")
+    if (r.get("kelly_pct") or 0) > 0:
+        badges.append(f"<span class='tq-badge b-hk'>💰凱利 {r['kelly_pct']:.1f}%</span>")
+    if r.get("ev") is not None and r["ev"] >= 1.06:
+        badges.append(f"<span class='tq-badge b-hk'>EV {r['ev']:.2f}</span>")
+
+    sub_parts = [f"騎師 {_esc(r.get('jockey', '--'))}"]
+    if is_jp:
+        sub_parts.append(f"{_esc(r.get('sex_age', ''))} · {r.get('weight', '--')}kg")
+    else:
+        sub_parts.append(f"{r.get('draw', '--')}檔 · {r.get('weight', '--')}磅 · 評分 {_esc(r.get('rating', '--'))}")
+
+    shap = r.get("shap") or {}
+    pros = shap.get("pros") or []
+    cons = shap.get("cons") or []
+    shap_html = ""
+    if pros or cons:
+        p_txt = "".join(f"<span class='tq-pro'>▲ {_esc(p['feature'])}</span>" for p in pros[:3])
+        c_txt = "".join(f"<span class='tq-con'>▼ {_esc(c['feature'])}</span>" for c in cons[:2])
+        shap_html = f"<div class='tq-shap'>{p_txt}{c_txt}</div>"
+
+    wp_pct = r.get("win_prob", 0.0) * 100.0
+    pp_pct = r.get("place_prob", 0.0) * 100.0
+    live_od = _fmt_odds(r.get("live_odds"))
+    fair_od = _fmt_odds(r.get("fair_odds"))
+    ev_html = _fmt_ev(r.get("ev"))
+
+    return (
+        f"<div class='tq-runner {top_cls}'>"
+        f"<div class='tq-runner-row'>"
+        f"<div>{rank_icon} {waku_html}<span class='tq-horse-name'>({r.get('horse_no')}) {_esc(r.get('name'))}</span></div>"
+        f"<div>{''.join(badges)}</div>"
+        f"</div>"
+        f"<div class='tq-meta' style='margin-top:3px;'>{' ｜ '.join(sub_parts)}</div>"
+        f"<div class='tq-stats-grid'>"
+        f"<div class='tq-stat-box'><div class='tq-stat-lbl'>勝率 / 入位</div>"
+        f"<div class='tq-stat-val'>{wp_pct:.1f}% / {pp_pct:.0f}%</div></div>"
+        f"<div class='tq-stat-box'><div class='tq-stat-lbl'>合理賠率</div>"
+        f"<div class='tq-stat-val'>{fair_od}</div></div>"
+        f"<div class='tq-stat-box'><div class='tq-stat-lbl'>即時獨贏</div>"
+        f"<div class='tq-stat-val'>{live_od}</div></div>"
+        f"<div class='tq-stat-box'><div class='tq-stat-lbl'>期望值 EV</div>"
+        f"<div class='tq-stat-val'>{ev_html}</div></div>"
+        f"</div>"
+        f"{shap_html}"
+        f"</div>"
+    )
+
+
+def _render_race_card(rc: dict, is_jp: bool = False):
+    badges = []
+    if rc.get("is_g1"):
+        badges.append("<span class='tq-badge b-g1'>🏆 G1大賽</span>")
+    if rc.get("is_dirt"):
+        badges.append("<span class='tq-badge b-dirt'>泥地</span>")
+    if rc.get("benter_active"):
+        badges.append(f"<span class='tq-badge b-blue'>市場融合 {int(round(rc.get('market_weight', 0)*100))}%</span>")
+    if rc.get("bias_applied"):
+        badges.append("<span class='tq-badge b-g1'>已套用跑道偏差</span>")
+    if is_jp and rc.get("source_tag"):
+        badges.append(f"<span class='tq-badge b-jp'>{_esc(rc['source_tag'])}</span>")
+
+    lr = rc.get("live_result")
+    res_banner = ""
+    if lr:
+        hit_tags = []
+        if lr.get("hit_win"):
+            hit_tags.append("🎯 命中獨贏")
+        elif lr.get("hit_top3_win"):
+            hit_tags.append("✅ 前3涵蓋頭馬")
+        if lr.get("hit_quinella"):
+            hit_tags.append("💎 命中連贏膽拖")
+        hit_str = " · ".join(hit_tags) if hit_tags else f"頭馬 AI 排第 {lr.get('winner_ai_rank', '--')} 名"
+        w_odds = f" ({lr['winner_odds']}倍)" if lr.get("winner_odds") else ""
+        res_banner = (
+            f"<div class='tq-banner tq-banner-ok' style='margin-top:6px;'>"
+            f"🏁 <b>官方賽果</b>：冠軍 ({lr['winner_no']}){_esc(lr['winner_name'])}{w_odds} · "
+            f"亞軍 {_esc(lr.get('second_str',''))} · 季軍 {_esc(lr.get('third_str',''))}<br>"
+            f"<b>戰績</b>：{_esc(hit_str)}</div>"
+        )
+
+    strat = rc.get("strategy") or {}
+    strat_cls = "tq-strat tq-strat-jp" if is_jp else "tq-strat"
+
+    exotic = rc.get("exotic_ev") or {}
+    ex_html = ""
+    qin_list = exotic.get("qin") or []
+    qpl_list = exotic.get("qpl") or []
+    if qin_list or qpl_list:
+        chips = []
+        for item in qin_list[:3]:
+            chips.append(
+                f"<span class='tq-exotic-chip'>連贏 {item['pair']} · {item['odds']}倍 (EV {item['ev']:.2f})</span>"
+            )
+        for item in qpl_list[:3]:
+            chips.append(
+                f"<span class='tq-exotic-chip'>位置Q {item['pair']} · {item['odds']}倍 (EV {item['ev']:.2f})</span>"
+            )
+        ex_html = (
+            "<div style='margin:6px 0 10px;'>"
+            "<div style='font-size:0.78rem;color:#fbbf24;font-weight:700;'>🔥 高期望值連贏 / 位置Q 掃描</div>"
+            f"<div class='tq-exotic-row'>{''.join(chips)}</div></div>"
+        )
+
+    runners = rc.get("runners") or []
+    top_cards_html = "".join(_render_runner_card(r, is_jp=is_jp) for r in runners[:4])
+
+    st.markdown(
+        f"<div class='tq-card'>"
+        f"<div class='tq-race-hdr'>"
+        f"<div><div class='tq-race-title'>{_esc(rc.get('title'))}</div>"
+        f"<div class='tq-meta'>{_esc(rc.get('surface_label'))} · {rc.get('distance')}米 · {_esc(rc.get('class_label'))}</div></div>"
+        f"<div>{''.join(badges)}</div>"
+        f"</div>"
+        f"{res_banner}"
+        f"<div class='{strat_cls}'>"
+        f"<div><b>{_esc(strat.get('verdict', ''))}</b></div>"
+        f"<div>📋 <b>連贏膽拖</b>：{_esc(strat.get('quinella', '--'))}</div>"
+        f"<div>🎲 <b>四連環/三重彩</b>：{_esc(strat.get('tierce', '--'))}</div>"
+        f"<div>{_esc(strat.get('kelly_pick', '--'))}</div>"
+        f"</div>"
+        f"{ex_html}"
+        f"{top_cards_html}"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
+
+    c1, c2 = st.columns(2)
+    with c1:
+        with st.expander(f"📋 完整出馬表 ({len(runners)} 匹)", expanded=False):
+            rows = []
+            for r in runners:
+                row = {
+                    "排": r.get("rank"),
+                    "馬號": r.get("horse_no"),
+                    "馬名": r.get("name"),
+                    "騎師": r.get("jockey"),
+                    "勝率%": round(r.get("win_prob", 0.0) * 100.0, 1),
+                    "入位%": round(r.get("place_prob", 0.0) * 100.0, 1),
+                    "合理": r.get("fair_odds"),
+                    "獨贏": r.get("live_odds"),
+                    "EV": r.get("ev"),
+                }
+                if not is_jp:
+                    row["檔"] = r.get("draw")
+                    row["評分"] = r.get("rating")
+                else:
+                    row["枠"] = r.get("waku")
+                    row["負磅"] = r.get("weight")
+                rows.append(row)
+            st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+    with c2:
+        with st.expander("🗺️ 2D 步速與檔位沙盤", expanded=False):
+            st.markdown(_render_pace_map_html(rc.get("pace_map") or {}, is_jp=is_jp), unsafe_allow_html=True)
+
+
+# ===== 頂部標題 =====
+st.markdown(
+    """
+<div class="tq-hero">
+  <div class="tq-hero-title">🏇 TurfQuant AI · 港日賽馬量化決策系統</div>
+  <div class="tq-hero-sub">XGBoost + LightGBM 三模型異質集成 · 即時賠率融合 · 跑道偏差偵測 · 連贏 EV / 凱利注碼</div>
+</div>
+""",
+    unsafe_allow_html=True,
+)
+
+tab_hk, tab_jp, tab_bt, tab_stat = st.tabs(
+    ["🇭🇰 香港賽馬", "🇯🇵 日本 JRA", "📊 單日回測", "🧠 模型狀態"]
+)
+
+# ==================== TAB 1: 香港賽馬 ====================
+with tab_hk:
+    c_date, c_mw = st.columns([1.2, 1.8])
+    with c_date:
+        hk_date_obj = st.date_input("賽事日期", value=date.today(), key="hk_date_pick")
+        hk_date_str = hk_date_obj.strftime("%Y/%m/%d")
+    with c_mw:
+        hk_mw_pct = st.slider(
+            "市場賠率融合權重 (%)",
+            min_value=0,
+            max_value=55,
+            value=15,
+            step=5,
+            help="0% 為純 AI 基本面；建議 15%~25% 兼顧 AI 獨立見解與臨場市場智慧",
+            key="hk_mw",
+        )
+
+    t1, t2 = st.columns(2)
+    with t1:
+        hk_ignore_jockey = st.toggle("🚫 忽視騎練權重 (純馬匹實力)", value=False, key="hk_ig")
+    with t2:
+        hk_apply_bias = st.toggle("🧭 套用今日跑道偏差修正", value=False, key="hk_bias")
+
+    if st.button("🚀 開始香港賽馬預測 / 更新即時賠率", type="primary", use_container_width=True, key="btn_hk"):
+        with st.spinner(f"正在抓取 {hk_date_str} 香港排位表、即時獨贏/連贏賠率與三模型運算..."):
             try:
-                res = session.get(url, headers=headers, timeout=5)
-                if "找不到" in res.text or "沒有賽事" in res.text: continue
-                
-                current_dist = 1200
-                dist_match = re.search(r'(\d{4})\s*米', res.text)
-                if dist_match: current_dist = int(dist_match.group(1))
+                res = api_predict_hk(
+                    hk_date_str,
+                    ignore_jockey=hk_ignore_jockey,
+                    market_weight=hk_mw_pct / 100.0,
+                    apply_bias=hk_apply_bias,
+                )
+                st.session_state["hk_result"] = res
+                st.session_state["hk_updated_at"] = datetime.now().strftime("%H:%M:%S")
+            except Exception as e:
+                st.session_state["hk_result"] = {"ok": False, "error": f"系統執行錯誤：{e}", "races": []}
 
-                soup = BeautifulSoup(res.text, 'html.parser')
-                name_to_id = {re.sub(r'\(.*?\)', '', link.text).strip(): link['href'].split('=')[-1].split('&')[0].strip() for link in soup.find_all('a', href=True) if 'horse' in link['href'].lower() and link.text.strip()}
-                
-                tables = pd.read_html(io.StringIO(res.text))
-                target_tbl = next((tbl for tbl in tables if '名次' in str(tbl.columns) and '馬名' in str(tbl.columns)), None)
-                
-                if target_tbl is not None:
-                    df_race = target_tbl.copy()
-                    if isinstance(df_race.columns, pd.MultiIndex): df_race.columns = df_race.columns.get_level_values(-1)
-                    df_race = df_race[pd.to_numeric(df_race['名次'], errors='coerce').notnull()] 
-                    
-                    race_features, horse_info = [], []
-                    temp_ratings = [horse_memory.loc[name_to_id.get(re.sub(r'\(.*?\)', '', row['馬名']).strip(), "")].get('評分_數值', 52.0) if name_to_id.get(re.sub(r'\(.*?\)', '', row['馬名']).strip(), "") in horse_memory.index else 52.0 for _, row in df_race.iterrows()]
-                    race_avg_rating = sum(temp_ratings) / len(temp_ratings) if temp_ratings else 52.0
-                    
-                    for _, row in df_race.iterrows():
-                        h_name = re.sub(r'\(.*?\)', '', row['馬名']).strip()
-                        h_id = name_to_id.get(h_name, "")
-                        actual_rank = int(row['名次'])
-                        jockey = re.sub(r'\(.*?\)', '', str(row.get('騎師', '未知'))).strip()
-                        trainer = re.sub(r'\(.*?\)', '', str(row.get('練馬師', '未知'))).strip()
-                        
-                        j_w = jockey_db.loc[jockey, '勝率'] if jockey in jockey_db.index else 0.08
-                        t_w = trainer_db.loc[trainer, '勝率'] if trainer in trainer_db.index else 0.08
-                        hj_w = hj_dict.get((h_id, jockey), 0.08)
-                        if ignore_jockey: j_w, t_w, hj_w = 0.08, 0.08, 0.08
-                        
-                        draw = pd.to_numeric(row.get('檔位', 7), errors='coerce')
-                        weight = pd.to_numeric(row.get('實際負磅', 125), errors='coerce')
-                        
-                        rating, r_rank, h_win, l_rating, p_rank, a_last, l_margin, r_style = 52.0, 7.0, 0.08, 52.0, 7.0, 7.0, 5.0, 7.0
-                        if h_id in horse_memory.index:
-                            mem = horse_memory.loc[h_id]
-                            rating, r_rank, h_win = mem.get('評分_數值', 52.0), mem.get('近三仗平均名次', 7.0), mem.get('歷史勝率', 0.08)
-                            l_rating, p_rank, a_last = mem.get('評分_數值', rating), mem.get('上仗名次', 7.0), mem.get('名次_數值', 7.0)
-                            l_margin, r_style = mem.get('頭馬距離_數值', 5.0), mem.get('近三仗早段走位', 7.0)
-                        
-                        features = {
-                            '檔位_數值': float(draw) if pd.notna(draw) else 7.0, '負磅_數值': float(weight) if pd.notna(weight) else 125.0,
-                            '休賽天數': 30.0, '體重變化': 0.0, '近三仗平均名次': r_rank, '歷史勝率': h_win, '評分_數值': float(rating),
-                            '騎師勝率': float(j_w), '練馬師勝率': float(t_w), '人馬合作勝率': float(hj_w),
-                            '升降班幅度': rating - l_rating, '相對場次優勢': rating - race_avg_rating, '近況動能': float(p_rank - a_last),
-                            '同地勝率': float(hv_dict.get((h_id, venue_code), 0.08)), '同程勝率': float(hd_dict.get((h_id, current_dist), 0.08)),
-                            '上仗頭馬距離': float(l_margin), '近況跑法': float(r_style)
-                        }
-                        race_features.append(features)
-                        horse_info.append({'馬匹': h_name, '真實名次': actual_rank})
+    hk_res = st.session_state.get("hk_result")
+    if hk_res:
+        if not hk_res.get("ok"):
+            st.error(hk_res.get("error") or "無法取得排位表")
+        else:
+            venue_cn = "沙田 (ST)" if hk_res.get("venue") == "ST" else "跑馬地 (HV)"
+            st.caption(f"📍 場地：{venue_cn} ｜ 共 {len(hk_res['races'])} 場 ｜ 更新時間：{st.session_state.get('hk_updated_at', '')}")
 
-                    if race_features:
-                        raw_scores = model.predict(pd.DataFrame(race_features))
-                        win_probs = np.exp((raw_scores - np.max(raw_scores)) / 0.5) / np.sum(np.exp((raw_scores - np.max(raw_scores)) / 0.5))
-                        for i, info in enumerate(horse_info): info['AI預測勝率'] = win_probs[i]
+            sc = hk_res.get("scorecard") or {}
+            if sc.get("completed", 0) > 0:
+                m1, m2, m3, m4 = st.columns(4)
+                m1.metric("已完賽", f"{sc['completed']}/{sc['total_races']}")
+                m2.metric("命中獨贏", f"{sc['win_hits']} 場")
+                m3.metric("前3涵蓋頭馬", f"{sc['top3_hits']} 場")
+                m4.metric("命中連贏膽拖", f"{sc['quinella_hits']} 場")
 
-                    df_pred = pd.DataFrame(horse_info).sort_values(by='AI預測勝率', ascending=False)
-                    ai_top4 = df_pred.head(4)['馬匹'].tolist()
-                    ai_top3 = df_pred.head(3)['馬匹'].tolist()
-                    actual_top4 = df_pred[df_pred['真實名次'] <= 4]['馬匹'].tolist()
-                    actual_winner = df_pred[df_pred['真實名次'] == 1]['馬匹'].tolist()[0] if not df_pred[df_pred['真實名次']==1].empty else "無資料"
-                    actual_rank_dict = dict(zip(df_pred['馬匹'], df_pred['真實名次']))
-                    
-                    st.markdown(f"### 🏁 [ 第 {race_no} 場 ]")
-                    st.markdown(f"* **真實冠軍**: `{actual_winner}`")
-                    st.markdown("* **AI 推薦前四名**:")
-                    
-                    for idx, h in enumerate(ai_top4):
-                        r_rank = actual_rank_dict.get(h, 99)
-                        ai_rank = idx + 1
-                        if ai_rank == r_rank:
-                            st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;🟢 **#{ai_rank} {h}** (真實 #{r_rank})")
-                            exact_match_count += 1
-                        elif r_rank <= 4:
-                            st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;🟡 **#{ai_rank} {h}** (真實 #{r_rank})")
-                        else:
-                            st.markdown(f"&nbsp;&nbsp;&nbsp;&nbsp;⬛ **#{ai_rank} {h}** (真實 #{r_rank})")
-                    
-                    match_count = len(set(ai_top4) & set(actual_top4))
-                    ai_top4_catch_counts.append(match_count)
-                    st.markdown(f"* **前四名命中數**: `{match_count}/4 匹`")
-                    st.divider()
-                    
-                    total_races += 1
-                    if ai_top4 and actual_winner != "無資料":
-                        if ai_top4[0] == actual_winner: ai_top1_hit += 1
-                        if actual_winner in ai_top3: ai_top3_catch_win += 1
-            except: pass
+            tb = hk_res.get("track_bias") or {}
+            if tb.get("summary"):
+                cls = "tq-banner tq-banner-warn" if tb.get("active") else "tq-banner"
+                st.markdown(f"<div class='{cls}'>🧭 <b>當日跑道偏差</b>：{_esc(tb['summary'])}</div>", unsafe_allow_html=True)
 
-        if total_races > 0:
-            st.subheader("📈 回測績效總結報告")
+            parlays = hk_res.get("parlays") or []
+            if parlays:
+                p_lines = "".join(
+                    f"<div><b>{_esc(p['type'])}</b>：{_esc(p['legs'])}<br>"
+                    f"<span style='font-size:0.78rem;color:#94a3b8;'>{_esc(p['note'])}</span></div>"
+                    for p in parlays
+                )
+                st.markdown(f"<div class='tq-banner'>{p_lines}</div>", unsafe_allow_html=True)
+
+            race_options = ["全部場次"] + [f"第 {r['race_no']} 場 ({r['distance']}m)" for r in hk_res["races"]]
+            picked = st.selectbox("快速跳轉場次", options=race_options, key="hk_race_filter")
+
+            for rc in hk_res["races"]:
+                lbl = f"第 {rc['race_no']} 場 ({rc['distance']}m)"
+                if picked != "全部場次" and picked != lbl:
+                    continue
+                _render_race_card(rc, is_jp=False)
+    else:
+        st.info("選擇賽事日期後，點擊上方「開始香港賽馬預測」即可取得即時賠率、EV 價值馬與彩池策略。")
+
+# ==================== TAB 2: 日本 JRA ====================
+with tab_jp:
+    j1, j2 = st.columns([1.2, 1.8])
+    with j1:
+        jp_date_obj = st.date_input("JRA 賽事日期", value=date.today(), key="jp_date_pick")
+        jp_date_str = jp_date_obj.strftime("%Y/%m/%d")
+    with j2:
+        jp_race_id = st.text_input(
+            "指定 Race ID（可留空自動搜尋當日重賞）",
+            value="",
+            placeholder="例如 202605021211",
+            key="jp_rid",
+        )
+
+    j3, j4 = st.columns([1.8, 1.2])
+    with j3:
+        jp_mw_pct = st.slider("市場賠率融合權重 (%)", 0, 55, 15, 5, key="jp_mw")
+    with j4:
+        st.write("")
+        jp_ignore_jockey = st.toggle("🚫 忽視騎練權重", value=False, key="jp_ig")
+
+    if st.button("🚀 抓取日本 JRA 賽事並預測", type="primary", use_container_width=True, key="btn_jp"):
+        with st.spinner(f"正在連線 netkeiba / Yahoo 競馬 / 馬會越洋資料並執行 JRA 模型運算..."):
+            try:
+                res = api_predict_jp(
+                    jp_date_str,
+                    race_id_raw=jp_race_id.strip(),
+                    ignore_jockey=jp_ignore_jockey,
+                    market_weight=jp_mw_pct / 100.0,
+                )
+                st.session_state["jp_result"] = res
+                st.session_state["jp_updated_at"] = datetime.now().strftime("%H:%M:%S")
+            except Exception as e:
+                st.session_state["jp_result"] = {"ok": False, "error": f"系統執行錯誤：{e}", "races": []}
+
+    jp_res = st.session_state.get("jp_result")
+    if jp_res:
+        if not jp_res.get("ok"):
+            st.error(jp_res.get("error") or "找不到 JRA 賽事")
+        else:
+            st.caption(f"🇯🇵 共找到 {len(jp_res['races'])} 場 JRA 賽事 ｜ 更新時間：{st.session_state.get('jp_updated_at', '')}")
+            for rc in jp_res["races"]:
+                _render_race_card(rc, is_jp=True)
+    else:
+        st.info("選擇週六/週日 JRA 賽馬日或貼上 netkeiba Race ID，點擊按鈕即可執行預測（支援繁中馬名自動對應）。")
+
+# ==================== TAB 3: 單日回測 ====================
+with tab_bt:
+    b1, b2, b3 = st.columns([1.3, 1.2, 1.2])
+    with b1:
+        bt_date_obj = st.date_input("回測日期", value=date.today(), key="bt_date_pick")
+        bt_date_str = bt_date_obj.strftime("%Y/%m/%d")
+    with b2:
+        bt_venue = st.selectbox("賽事場地", ["AUTO (自動偵測)", "ST (沙田)", "HV (跑馬地)"], key="bt_venue")
+    with b3:
+        st.write("")
+        bt_ig = st.toggle("🚫 忽視騎練權重", value=False, key="bt_ig")
+
+    if st.button("📊 執行香港單日無洩漏回測", type="primary", use_container_width=True, key="btn_bt"):
+        with st.spinner(f"正在對 {bt_date_str} 執行無洩漏歷史回測..."):
+            try:
+                v_code = bt_venue.split(" ")[0]
+                if v_code == "AUTO":
+                    v_code = _detect_hk_venue(bt_date_str, create_http_session(4))
+                if not v_code:
+                    st.warning(f"找不到 {bt_date_str} 的香港賽事資料。")
+                else:
+                    stats = run_single_day_backtest(bt_date_str, v_code, ignore_jockey=bt_ig, quiet_mode=True)
+                    st.session_state["bt_stats"] = (bt_date_str, v_code, stats)
+            except Exception as e:
+                st.error(f"回測失敗：{e}")
+
+    if "bt_stats" in st.session_state:
+        d_s, v_c, stats = st.session_state["bt_stats"]
+        if not stats or stats.get("races", 0) == 0:
+            st.warning(f"找不到 {d_s} [{v_c}] 的完賽資料。")
+        else:
+            n_r = stats["races"]
+            roi = ((stats["flat_ret"] - stats["flat_cost"]) / stats["flat_cost"] * 100.0) if stats["flat_cost"] > 0 else 0.0
+            st.success(f"✅ {d_s} [{v_c}] 共完成 {n_r} 場回測")
             m1, m2, m3, m4 = st.columns(4)
-            m1.metric("單邊獨贏命中率", f"{ai_top1_hit}/{total_races}", f"{round((ai_top1_hit/total_races)*100,1)}%")
-            m2.metric("頭馬涵蓋率 (前3名)", f"{ai_top3_catch_win}/{total_races}", f"{round((ai_top3_catch_win/total_races)*100,1)}%")
-            m3.metric("前四名平均命中", f"{round(sum(ai_top4_catch_counts)/total_races, 2)} 匹")
-            m4.metric("名次完全吻合", f"{exact_match_count} 匹")
-        else:
-            st.warning("找不到該日期的歷史賽果或尚未有完賽資料。")
+            m1.metric("獨贏命中率", f"{stats['top1']}/{n_r}", f"{stats['top1']/n_r*100:.1f}%")
+            m2.metric("前3涵蓋頭馬", f"{stats['top3']}/{n_r}", f"{stats['top3']/n_r*100:.1f}%")
+            m3.metric("前4平均命中", f"{stats['top4_sum']/n_r:.2f} / 4 匹")
+            m4.metric("平注獨贏 ROI", f"{roi:+.1f}%")
 
-elif action == "recommend":
-    with st.spinner("AI 正在連線賽馬會，計算全彩池與最佳策略..."):
-        df_pred = fetch_race_cards(target_date, venue_code, ignore_jockey)
-        if df_pred.empty:
-            st.error(f"無法抓取 {target_date} 的排位表。")
-        else:
-            st.success("策略計算完成！")
-            for name, group in sorted(df_pred.groupby('場次'), key=lambda x: int(x[0].replace('第 ', '').replace(' 場', ''))):
-                group = group.sort_values(by='勝率', ascending=False).reset_index(drop=True)
-                if len(group) >= 4:
-                    h1, h2, h3, h4 = group.iloc[0], group.iloc[1], group.iloc[2], group.iloc[3]
-                    top_win_prob = h1['勝率']
-                    
-                    st.markdown(f"### 🎯 [ {name} ] 📊 AI 勝率分佈與全彩池推薦")
-                    st.markdown(f"**🥇 核心首選**: ({h1['馬號']}) {h1['馬匹']} [勝率: {h1['AI預測勝率(%)']}%]")
-                    st.markdown(f"**🥈 實力配腳**: ({h2['馬號']}) {h2['馬匹']}, ({h3['馬號']}) {h3['馬匹']}, ({h4['馬號']}) {h4['馬匹']}")
-                    
-                    col_a, col_b = st.columns(2)
-                    with col_a:
-                        st.markdown("#### 📋 基礎全彩池組合")
-                        st.markdown(f"- **獨贏/位置 (W/P)**: 投注 ({h1['馬號']})")
-                        st.markdown(f"- **連贏/位置Q**: 以 ({h1['馬號']}) 為膽，拖 ({h2['馬號']})、({h3['馬號']})、({h4['馬號']})")
-                        st.markdown(f"- **三重彩/單T**: 複式包注 ➔ ({h1['馬號']}), ({h2['馬號']}), ({h3['馬號']}), ({h4['馬號']})")
-                        st.markdown(f"- **四連環/四重彩**: 複式互聯 ➔ ({h1['馬號']}), ({h2['馬號']}), ({h3['馬號']}), ({h4['馬號']})")
-                    
-                    with col_b:
-                        st.markdown("#### ⭐ AI 最佳策略推薦")
-                        if top_win_prob > 0.25:
-                            st.success(f"**👑 判斷: 超級馬膽** (首選實力超群，具絕對統治力)\n\n**💰 推薦**: 強攻【獨贏】與【連贏/位置Q膽拖】")
-                        elif top_win_prob >= 0.15:
-                            st.info(f"**⚖️ 判斷: 勢均力敵** (雙雄鼎立或前列馬匹實力接近)\n\n**💰 推薦**: 主攻【連贏/位置Q互串】與【單T複式包注】")
-                        else:
-                            st.warning(f"**🎲 判斷: 混戰格局** (群龍無首，極易爆出大冷門)\n\n**💰 推薦**: 略過單邊獨贏，專攻大彩池【四連環複式互聯】")
-                    st.divider()
+# ==================== TAB 4: 模型狀態與權重 ====================
+with tab_stat:
+    status = api_get_status()
+    hk_s = status.get("hk", {})
+    jp_s = status.get("jp", {})
 
-elif action == "matrix":
-    st.subheader(f"📋 單場多維度能力比較矩陣 - {target_date} ({venue_code})")
-    with st.spinner("正在讀取排位並建構多維能力矩陣..."):
-        df_pred = fetch_race_cards(target_date, venue_code, ignore_jockey)
-        if df_pred.empty:
-            st.error(f"無法取得 {target_date} 的排位資料。")
-        else:
-            races = sorted(df_pred['場次'].unique(), key=lambda x: int(x.replace('第 ', '').replace(' 場', '')))
-            selected_race = st.selectbox("請選擇要檢視的場次", options=races)
-            
-            sub_df = df_pred[df_pred['場次'] == selected_race].sort_values(by='勝率', ascending=False).reset_index(drop=True)
-            
-            matrix_data = []
-            for _, row in sub_df.iterrows():
-                draw_val = row['檔位']
-                draw_str = "🟢 高" if draw_val <= 5 else ("🔴 低" if draw_val >= 11 else "🟡 中")
-                
-                matrix_data.append({
-                    '馬號': row['馬號'],
-                    '馬名': row['馬匹'],
-                    'AI 戰力指數': row['AI 戰力指數'],
-                    '預估勝率': f"{row['AI預測勝率(%)']}%",
-                    '評級': get_stars(row['勝率']),
-                    '實力分': get_level(row['實力分'], 55, 75),
-                    '騎練分': get_level(row['騎練分'], 40, 60),
-                    '檔位分': draw_str,
-                    '同場往績': get_level(row['同場往績'], 40, 60)
-                })
-            
-            df_matrix = pd.DataFrame(matrix_data)
-            st.markdown(f"### 📊 [ {selected_race} ] 馬匹多維度能力對比表")
-            st.dataframe(df_matrix, hide_index=True, use_container_width=True)
-            st.info("💡 **指標說明**：🟢 高（優勢）、🟡 中（平平）、🔴 低（劣勢）。AI 戰力指數由 AI 綜合排序轉化；實力分結合評分與歷史勝率；騎練分結合騎師與練馬師勝率；檔位分依內外檔自動評定；同場往績結合同地與同程勝率。")
+    st.subheader("🇭🇰 香港賽馬模型指標")
+    h1, h2, h3, h4 = st.columns(4)
+    h1.metric("資料庫最新日期", hk_s.get("latest_date", "--"))
+    h2.metric("純 AI Top1 / Top3", f"{hk_s.get('top1', '0')}% / {hk_s.get('top3', '0')}%")
+    h3.metric("混合 Top1 / Top3", f"{hk_s.get('hybrid_top1', '--')}% / {hk_s.get('hybrid_top3', '--')}%")
+    h4.metric("驗證凱利 ROI / 回撤", f"{hk_s.get('kelly_roi', '--')} / {hk_s.get('kelly_max_dd', '--')}")
+
+    st.subheader("🇯🇵 日本 JRA 模型指標")
+    j1, j2, j3, j4 = st.columns(4)
+    j1.metric("資料庫總場次", f"{jp_s.get('races', 0)} 場")
+    j2.metric("G1 賽事樣本", f"{jp_s.get('g1_cnt', 0)} 場")
+    j3.metric("G1 驗證 Top1", f"{jp_s.get('g1_top1', '0')}%")
+    j4.metric("G1 驗證 ROI", f"{jp_s.get('g1_roi', '+0.0%')}")
+
+    st.divider()
+    weights = api_get_weights()
+    w1, w2 = st.columns(2)
+    with w1:
+        st.markdown("#### 🇭🇰 香港模型 Top 15 特徵權重")
+        hk_w = weights.get("hk") or []
+        if hk_w:
+            df_w = pd.DataFrame(hk_w[:15]).set_index("name")
+            st.bar_chart(df_w["weight"])
+    with w2:
+        st.markdown("#### 🇯🇵 日本 JRA 模型 Top 15 特徵權重")
+        jp_w = weights.get("jp") or []
+        if jp_w:
+            df_jw = pd.DataFrame(jp_w[:15]).set_index("name")
+            st.bar_chart(df_jw["weight"])
+
+st.divider()
+st.caption("📱 iPhone 使用小技巧：在 Safari 點底部「分享」按鈕 ➔ 選擇「加入主畫面」，即可像原生 App 一樣一鍵啟動。")
