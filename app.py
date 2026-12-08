@@ -522,6 +522,8 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
                 sc_qin += 1
 
         surf_lbl = {'ST_TURF': '沙田草地', 'ST_AWT': '沙田全天候泥地', 'HV_TURF': '跑馬地草地'}.get(meta['venue_surface'], meta['venue_surface'])
+        if meta['venue_surface'] != 'ST_AWT' and meta.get('rail_code'):
+            surf_lbl = f"{surf_lbl} ({meta['rail_code']}道)"
         title = f"第 {r_no} 場" + (f" · {meta['race_title']}" if meta.get('race_title') else "")
         races_out.append({
             "race_no": r_no,
@@ -531,6 +533,8 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
             "is_g1": bool(meta.get('is_intl_g1')),
             "is_dirt": meta['venue_surface'] == 'ST_AWT',
             "surface_label": surf_lbl,
+            "going": meta.get('going') or '待公佈',
+            "going_bucket": meta.get('going_bucket', 'GOOD'),
             "distance": meta['distance'],
             "class_label": f"班次 {meta['class_code']}",
             "benter_active": benter_active,
@@ -707,6 +711,14 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
             'hkjc_simulcast_fallback': '馬會越洋備援',
         }
         surf_zh = f"{meta['venue']}草地 ({meta['direction']}轉)" if meta['surface'] == '芝' else f"{meta['venue']}泥地 ({meta['direction']}轉)"
+        raw_going = str(meta.get('going') or '良')
+        jp_going_map = {
+            '良': ('良馬場 (快/好)', 'FAST'),
+            '稍重': ('稍重 (好/黏)', 'YIELD'),
+            '重': ('重馬場 (黏/軟)', 'YIELD'),
+            '不良': ('不良 (大爛地)', 'YIELD'),
+        }
+        jp_going_lbl, jp_going_bkt = jp_going_map.get(raw_going, (f'馬場 {raw_going}', 'GOOD'))
         races_out.append({
             "race_no": idx_r,
             "venue": meta['venue'],
@@ -715,8 +727,10 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
             "is_g1": meta['grade'] == 'G1',
             "is_dirt": meta['surface'] != '芝',
             "surface_label": surf_zh,
+            "going": jp_going_lbl,
+            "going_bucket": jp_going_bkt,
             "distance": meta['distance'],
-            "class_label": f"{meta['grade']} · 馬場 {meta['going']}",
+            "class_label": meta['grade'],
             "zh_synced": meta.get('zh_synced', 0),
             "source_tag": src_map.get(meta.get('source'), 'JRA即時'),
             "benter_active": benter_active,

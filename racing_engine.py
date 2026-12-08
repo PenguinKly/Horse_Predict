@@ -206,6 +206,26 @@ def parse_going_bucket(going_str):
     return 'GOOD'
 
 
+HKJC_GOING_LABELS = (
+    '好至快地', '好至黏地', '黏至軟地', '好/快', '好/黏', '黏/軟',
+    '大爛地', '濕快地', '濕慢地', '泥濘地', '快地', '好地', '黏地', '軟地', '爛地', '慢地',
+)
+
+
+def parse_going_label(header_slice):
+    """從香港馬會排位表標頭精準萃取官方場地狀況文字（如：好地、好至快地、好至黏地、濕慢地）"""
+    if not header_slice:
+        return '待公佈'
+    s = str(header_slice)
+    for lbl in HKJC_GOING_LABELS:
+        if lbl in s:
+            return lbl
+    m = re.search(r'\d{4}\s*米\s*[,，]\s*([^\s,，獎評第]{1,6}地)', s)
+    if m:
+        return m.group(1).strip()
+    return '待公佈'
+
+
 def parse_finish_time_sec(val):
     """將 '1.08.46' 或 '2:02.29' 轉換為秒數 (float)"""
     if pd.isna(val):
@@ -1686,7 +1706,8 @@ def parse_racecard_page(html_text, date_str, venue_code, race_no):
         venue_surface = 'ST_TURF'
 
     rail_code = parse_rail_code(header_slice)
-    going_bucket = parse_going_bucket(header_slice)
+    going_label = parse_going_label(header_slice)
+    going_bucket = parse_going_bucket(going_label if going_label != '待公佈' else header_slice)
     class_code = infer_class_code(header_slice)
 
     # 擷取賽事名稱 (例如: 第 8 場 - 浪琴香港盃)
@@ -1799,6 +1820,7 @@ def parse_racecard_page(html_text, date_str, venue_code, race_no):
         'venue_code': venue_code,
         'venue_surface': venue_surface,
         'rail_code': rail_code,
+        'going': going_label,
         'going_bucket': going_bucket,
         'distance': distance,
         'class_code': class_code,

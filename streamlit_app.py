@@ -1,7 +1,7 @@
 import html
 import os
 import warnings
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 
 import pandas as pd
 import streamlit as st
@@ -104,6 +104,9 @@ st.markdown(
   .b-dirt { background: rgba(180,83,9,0.25); color: #fdba74; border: 1px solid rgba(251,146,60,0.4); }
   .b-blue { background: rgba(59,130,246,0.18); color: #60a5fa; border: 1px solid rgba(59,130,246,0.35); }
   .b-red { background: rgba(239,68,68,0.18); color: #f87171; border: 1px solid rgba(239,68,68,0.35); }
+  .b-going-fast { background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.38); }
+  .b-going-good { background: rgba(16,185,129,0.16); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.34); }
+  .b-going-yield { background: rgba(56,189,248,0.18); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.38); }
 
   .tq-strat {
     background: #1c2438;
@@ -245,6 +248,43 @@ def _esc(val) -> str:
     return html.escape(str(val)) if val is not None else ""
 
 
+def _hk_today() -> date:
+    """永遠以香港時間 (UTC+8) 取得今日日期，避免雲端主機 UTC 時差偏移"""
+    return datetime.now(timezone(timedelta(hours=8))).date()
+
+
+def _default_hk_race_date() -> date:
+    """若今天為香港賽馬日(週三=2/週日=6)則選今天，否則自動選最近一個新賽馬日"""
+    today = _hk_today()
+    for i in range(0, 15):
+        d = today + timedelta(days=i)
+        if d.weekday() in (2, 6):
+            return d
+    return today
+
+
+def _default_jp_race_date() -> date:
+    """若今天為週六(5)/週日(6)則選今天，否則自動選最近一個週日重賞日"""
+    today = _hk_today()
+    if today.weekday() in (5, 6):
+        return today
+    for i in range(1, 8):
+        d = today + timedelta(days=i)
+        if d.weekday() == 6:
+            return d
+    return today
+
+
+def _default_bt_hk_date() -> date:
+    """自動預設為最近一個已完賽的香港賽馬日（昨天或之前的週三/週日）"""
+    today = _hk_today()
+    for i in range(1, 8):
+        d = today - timedelta(days=i)
+        if d.weekday() in (2, 6):
+            return d
+    return today - timedelta(days=1)
+
+
 def _fmt_odds(val) -> str:
     if val is None:
         return "--"
@@ -372,8 +412,20 @@ def _render_race_card(rc: dict, is_jp: bool = False):
         badges.append("<span class='tq-badge b-g1'>🏆 G1大賽</span>")
     if rc.get("is_dirt"):
         badges.append("<span class='tq-badge b-dirt'>泥地</span>")
+    going_txt = rc.get("going") or "待公佈"
+    going_bkt = rc.get("going_bucket") or "GOOD"
+    if going_txt == "待公佈":
+        badges.append("<span class='tq-badge'>☁️ 場地：待公佈</span>")
+    elif going_bkt == "YIELD":
+        badges.append(f"<span class='tq-badge b-going-yield'>🌧️ {_esc(going_txt)}</span>")
+    elif going_bkt == "FAST":
+        badges.append(f"<span class='tq-badge b-going-fast'>☀️ {_esc(going_txt)}</span>")
+    else:
+        badges.append(f"<span class='tq-badge b-going-good'>🌿 {_esc(going_txt)}</span>")
     if rc.get("benter_active"):
         badges.append(f"<span class='tq-badge b-blue'>市場融合 {int(round(rc.get('market_weight', 0)*100))}%</span>")
+    else:
+        badges.append("<span class='tq-badge b-hk'>🎯 純AI實力</span>")
     if rc.get("bias_applied"):
         badges.append("<span class='tq-badge b-g1'>已套用跑道偏差</span>")
     if is_jp and rc.get("source_tag"):
@@ -492,7 +544,7 @@ tab_hk, tab_jp, tab_bt, tab_stat = st.tabs(
 with tab_hk:
     c_date, c_mw = st.columns([1.2, 1.8])
     with c_date:
-        hk_date_obj = st.date_input("賽事日期", value=date.today(), key="hk_date_pick")
+        hk_date_obj = st.date_input("賽事日期", value=_default_hk_race_date(), key="hk_date_pick")
         hk_date_str = hk_date_obj.strftime("%Y/%m/%d")
     with c_mw:
         hk_mw_pct = st.slider(
@@ -521,7 +573,7 @@ with tab_hk:
                     apply_bias=hk_apply_bias,
                 )
                 st.session_state["hk_result"] = res
-                st.session_state["hk_updated_at"] = datetime.now().strftime("%H:%M:%S")
+                st.session_state["hk_updated_at"] = datetime.now(timezone(timedelta(hours=8))).strftime("%H:%M:%S")
             except Exception as e:
                 st.session_state["hk_result"] = {"ok": False, "error": f"系統執行錯誤：{e}", "races": []}
 
@@ -531,7 +583,22 @@ with tab_hk:
             st.error(hk_res.get("error") or "無法取得排位表")
         else:
             venue_cn = "沙田 (ST)" if hk_res.get("venue") == "ST" else "跑馬地 (HV)"
-            st.caption(f"📍 場地：{venue_cn} ｜ 共 {len(hk_res['races'])} 場 ｜ 更新時間：{st.session_state.get('hk_updated_at', '')}")
+            benter_cnt = sum(1 for r in hk_res["races"] if r.get("benter_active"))
+            odds_cnt = sum(1 for r in hk_res["races"] if any(x.get("live_odds") is not None for x in (r.get("runners") or [])))
+            st.caption(f"📍 場地：{venue_cn} ｜ 共 {len(hk_res['races'])} 場 ｜ 即時賠率：{odds_cnt}/{len(hk_res['races'])} 場 ｜ 更新時間：{st.session_state.get('hk_updated_at', '')}")
+
+            if hk_mw_pct > 0 and benter_cnt == 0:
+                st.markdown(
+                    "<div class='tq-banner tq-banner-warn'>⚠️ <b>目前未取得馬會即時賠率（已自動退回純 AI 實力預測）</b>："
+                    "可能是該賽日尚未開盤（馬會通常於賽前一天中午過後開盤），或雲端主機 IP 遭馬會賠率 API 地區限流。</div>",
+                    unsafe_allow_html=True,
+                )
+            elif benter_cnt > 0:
+                st.markdown(
+                    f"<div class='tq-banner tq-banner-ok'>✅ <b>已即時連線馬會賠率</b>："
+                    f"共 {benter_cnt}/{len(hk_res['races'])} 場已套用市場賠率融合（權重 {hk_mw_pct}%）與即時 EV 計算。</div>",
+                    unsafe_allow_html=True,
+                )
 
             sc = hk_res.get("scorecard") or {}
             if sc.get("completed", 0) > 0:
@@ -570,7 +637,7 @@ with tab_hk:
 with tab_jp:
     j1, j2 = st.columns([1.2, 1.8])
     with j1:
-        jp_date_obj = st.date_input("JRA 賽事日期", value=date.today(), key="jp_date_pick")
+        jp_date_obj = st.date_input("JRA 賽事日期", value=_default_jp_race_date(), key="jp_date_pick")
         jp_date_str = jp_date_obj.strftime("%Y/%m/%d")
     with j2:
         jp_race_id = st.text_input(
@@ -597,7 +664,7 @@ with tab_jp:
                     market_weight=jp_mw_pct / 100.0,
                 )
                 st.session_state["jp_result"] = res
-                st.session_state["jp_updated_at"] = datetime.now().strftime("%H:%M:%S")
+                st.session_state["jp_updated_at"] = datetime.now(timezone(timedelta(hours=8))).strftime("%H:%M:%S")
             except Exception as e:
                 st.session_state["jp_result"] = {"ok": False, "error": f"系統執行錯誤：{e}", "races": []}
 
@@ -606,7 +673,14 @@ with tab_jp:
         if not jp_res.get("ok"):
             st.error(jp_res.get("error") or "找不到 JRA 賽事")
         else:
-            st.caption(f"🇯🇵 共找到 {len(jp_res['races'])} 場 JRA 賽事 ｜ 更新時間：{st.session_state.get('jp_updated_at', '')}")
+            jp_benter_cnt = sum(1 for r in jp_res["races"] if r.get("benter_active"))
+            st.caption(f"🇯🇵 共找到 {len(jp_res['races'])} 場 JRA 賽事 ｜ 賠率融合：{jp_benter_cnt}/{len(jp_res['races'])} 場 ｜ 更新時間：{st.session_state.get('jp_updated_at', '')}")
+            if jp_mw_pct > 0 and jp_benter_cnt == 0:
+                st.markdown(
+                    "<div class='tq-banner tq-banner-warn'>⚠️ <b>目前未取得 JRA 即時賠率（已自動退回純 AI 實力預測）</b>："
+                    "可能是尚未開盤（JRA 通常於週五晚間／週六早上開盤），或雲端連線暫未回傳賠率。</div>",
+                    unsafe_allow_html=True,
+                )
             for rc in jp_res["races"]:
                 _render_race_card(rc, is_jp=True)
     else:
@@ -616,7 +690,7 @@ with tab_jp:
 with tab_bt:
     b1, b2, b3 = st.columns([1.3, 1.2, 1.2])
     with b1:
-        bt_date_obj = st.date_input("回測日期", value=date.today(), key="bt_date_pick")
+        bt_date_obj = st.date_input("回測日期", value=_default_bt_hk_date(), key="bt_date_pick")
         bt_date_str = bt_date_obj.strftime("%Y/%m/%d")
     with b2:
         bt_venue = st.selectbox("賽事場地", ["AUTO (自動偵測)", "ST (沙田)", "HV (跑馬地)"], key="bt_venue")
