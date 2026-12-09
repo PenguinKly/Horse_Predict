@@ -1123,7 +1123,7 @@ with tab_hk:
                 f"<div class='ios-kpi-group'>"
                 f"<div class='ios-kpi-item'><div class='ios-kpi-lbl'>賽場</div><div class='ios-kpi-val'>{venue_cn} {len(races)}場</div></div>"
                 f"<div class='ios-kpi-item'><div class='ios-kpi-lbl'>即時賠率</div><div class='ios-kpi-val {'c-green' if benter_cnt else ''}'>{benter_cnt}/{len(races)}</div></div>"
-                f"<div class='ios-kpi-item'><div class='ios-kpi-lbl'>完賽/獨贏</div><div class='ios-kpi-val c-blue'>{sc.get('completed',0)}/{sc.get('win_hits',0)}</div></div>"
+                f"<div class='ios-kpi-item'><div class='ios-kpi-lbl'>獨贏/完賽</div><div class='ios-kpi-val c-blue'>{sc.get('win_hits',0)}/{sc.get('completed',0)}</div></div>"
                 f"<div class='ios-kpi-item'><div class='ios-kpi-lbl'>更新</div><div class='ios-kpi-val'>{st.session_state.get('hk_updated_at', '--')}</div></div>"
                 f"</div>",
                 unsafe_allow_html=True,
