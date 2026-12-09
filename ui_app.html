@@ -1,0 +1,1316 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TurfQuant AI · 港日賽馬量化決策系統</title>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --sidebar: #111622;
+    --card: #161c2c;
+    --card-2: #1c2438;
+    --border: rgba(255,255,255,0.08);
+    --text: #f1f5f9;
+    --muted: #8a99b5;
+    --hk: #10b981;
+    --hk-glow: rgba(16,185,129,0.18);
+    --jp: #f43f5e;
+    --jp-glow: rgba(244,63,94,0.18);
+    --gold: #f59e0b;
+    --blue: #3b82f6;
+    --radius: 14px;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: "Microsoft JhengHei", "PingFang TC", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    display: flex;
+    height: 100vh;
+    overflow: hidden;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* ===== Left Sidebar ===== */
+  .sidebar {
+    width: 256px;
+    min-width: 256px;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    padding: 20px 14px;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 11px;
+    padding: 4px 10px 20px;
+    border-bottom: 1px solid var(--border);
+    margin-bottom: 18px;
+  }
+  .brand-icon {
+    width: 40px; height: 40px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #10b981, #3b82f6);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 20px;
+    box-shadow: 0 4px 16px rgba(16,185,129,0.3);
+  }
+  .brand-title { font-size: 16px; font-weight: 800; letter-spacing: 0.4px; }
+  .brand-sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+  .nav-group-label {
+    font-size: 11px; color: var(--muted); font-weight: 700;
+    padding: 8px 12px 6px; letter-spacing: 0.8px; text-transform: uppercase;
+  }
+  .nav-item {
+    display: flex; align-items: center; gap: 11px;
+    padding: 11px 13px;
+    border-radius: 10px;
+    cursor: pointer;
+    color: #cbd5e1;
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 4px;
+    transition: all 0.16s ease;
+    border: 1px solid transparent;
+  }
+  .nav-item:hover { background: rgba(255,255,255,0.05); color: #fff; }
+  .nav-item.active-hk {
+    background: var(--hk-glow); color: #34d399;
+    border-color: rgba(16,185,129,0.35);
+  }
+  .nav-item.active-jp {
+    background: var(--jp-glow); color: #fb7185;
+    border-color: rgba(244,63,94,0.35);
+  }
+  .nav-item.active-blue {
+    background: rgba(59,130,246,0.16); color: #60a5fa;
+    border-color: rgba(59,130,246,0.35);
+  }
+
+  .sidebar-footer {
+    margin-top: auto;
+    display: flex; flex-direction: column; gap: 8px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border);
+  }
+  .mini-stat {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+  }
+  .mini-stat-title { font-size: 11px; color: var(--muted); display: flex; justify-content: space-between; }
+  .mini-stat-val { font-size: 13px; font-weight: 700; margin-top: 4px; }
+  .dot-g { color: #34d399; }
+  .dot-r { color: #fb7185; }
+
+  /* ===== Main Content ===== */
+  .main {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .topbar {
+    min-height: 66px;
+    padding: 12px 26px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(17,22,34,0.75);
+    backdrop-filter: blur(12px);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+  .page-title { font-size: 19px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+  .page-subtitle { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+  .content {
+    flex: 1;
+    overflow-y: auto;
+    padding: 22px 26px 40px;
+  }
+  .content::-webkit-scrollbar { width: 8px; }
+  .content::-webkit-scrollbar-thumb { background: #29334d; border-radius: 4px; }
+
+  /* ===== Control Bar Card ===== */
+  .control-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin-bottom: 20px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    justify-content: space-between;
+  }
+  .ctrl-group { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+  input[type="date"], input[type="text"], select {
+    background: var(--bg);
+    color: var(--text);
+    border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 9px;
+    padding: 8px 12px;
+    font-size: 13px;
+    font-family: inherit;
+    outline: none;
+  }
+  input:focus { border-color: var(--blue); }
+
+  .chip {
+    background: var(--card-2);
+    color: #cbd5e1;
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 6px 13px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    transition: all 0.15s;
+  }
+  .chip:hover { background: #28334e; color: #fff; border-color: rgba(255,255,255,0.2); }
+  .chip.gold { color: #fbbf24; border-color: rgba(245,158,11,0.35); background: rgba(245,158,11,0.1); }
+  .chip.gold:hover { background: rgba(245,158,11,0.2); }
+
+  .btn {
+    border: none;
+    border-radius: 10px;
+    padding: 9px 18px;
+    font-size: 13px;
+    font-weight: 700;
+    font-family: inherit;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    transition: all 0.16s;
+  }
+  .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+  .btn-hk { background: linear-gradient(135deg, #059669, #10b981); color: #fff; box-shadow: 0 4px 14px rgba(16,185,129,0.28); }
+  .btn-hk:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+  .btn-jp { background: linear-gradient(135deg, #e11d48, #f43f5e); color: #fff; box-shadow: 0 4px 14px rgba(244,63,94,0.28); }
+  .btn-jp:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+  .btn-blue { background: linear-gradient(135deg, #2563eb, #3b82f6); color: #fff; }
+  .btn-ghost { background: var(--card-2); color: var(--text); border: 1px solid var(--border); }
+  .btn-ghost:hover:not(:disabled) { background: #26314a; }
+
+  .toggle-label {
+    display: inline-flex; align-items: center; gap: 6px;
+    font-size: 13px; color: #cbd5e1; cursor: pointer; user-select: none;
+  }
+
+  /* ===== Race Pills Bar ===== */
+  .race-pills {
+    display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 18px;
+  }
+  .race-pill {
+    padding: 7px 14px; border-radius: 10px;
+    background: var(--card); border: 1px solid var(--border);
+    color: var(--muted); font-size: 13px; font-weight: 700;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .race-pill:hover { color: #fff; border-color: rgba(255,255,255,0.2); }
+  .race-pill.active { background: var(--blue); color: #fff; border-color: var(--blue); }
+
+  /* ===== Race Card ===== */
+  .race-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 20px 22px;
+    margin-bottom: 22px;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.22);
+  }
+  .race-header {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+    gap: 10px; padding-bottom: 14px; border-bottom: 1px solid var(--border);
+    margin-bottom: 16px;
+  }
+  .race-title { font-size: 18px; font-weight: 800; display: flex; align-items: center; gap: 10px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 6px; }
+  .badge {
+    font-size: 11px; font-weight: 700; padding: 4px 10px; border-radius: 20px;
+    background: rgba(255,255,255,0.07); color: #cbd5e1;
+  }
+  .badge-g1 { background: rgba(245,158,11,0.18); color: #fbbf24; border: 1px solid rgba(245,158,11,0.4); }
+  .badge-turf { background: rgba(16,185,129,0.15); color: #34d399; }
+  .badge-dirt { background: rgba(217,119,6,0.18); color: #fbbf24; }
+  .badge-zh { background: rgba(59,130,246,0.16); color: #60a5fa; }
+  .badge-going-fast { background: rgba(245,158,11,0.16); color: #fcd34d; border: 1px solid rgba(245,158,11,0.32); }
+  .badge-going-good { background: rgba(16,185,129,0.15); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.28); }
+  .badge-going-yield { background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35); }
+
+  /* ===== Top 3 Podium ===== */
+  .podium-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 14px;
+    margin-bottom: 18px;
+  }
+  .podium-card {
+    background: var(--card-2);
+    border: 1px solid var(--border);
+    border-radius: 13px;
+    padding: 14px 16px;
+    position: relative;
+    overflow: hidden;
+  }
+  .podium-card.p1 {
+    background: linear-gradient(145deg, rgba(16,185,129,0.16), var(--card-2) 65%);
+    border-color: rgba(16,185,129,0.42);
+  }
+  .podium-card.p2 {
+    background: linear-gradient(145deg, rgba(59,130,246,0.14), var(--card-2) 65%);
+    border-color: rgba(59,130,246,0.35);
+  }
+  .podium-card.p3 {
+    background: linear-gradient(145deg, rgba(245,158,11,0.12), var(--card-2) 65%);
+    border-color: rgba(245,158,11,0.3);
+  }
+  .podium-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .podium-rank { font-size: 12px; font-weight: 800; color: var(--muted); }
+  .podium-name { font-size: 17px; font-weight: 800; margin-bottom: 4px; display: flex; align-items: center; gap: 8px; }
+  .podium-meta { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+  .podium-nums { display: flex; gap: 16px; align-items: baseline; }
+  .podium-prob { font-size: 24px; font-weight: 900; color: #34d399; }
+  .podium-card.p2 .podium-prob { color: #60a5fa; }
+  .podium-card.p3 .podium-prob { color: #fbbf24; }
+  .podium-sub { font-size: 12px; color: #cbd5e1; }
+
+  /* ===== Runner Table ===== */
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th {
+    text-align: left; padding: 10px 10px;
+    color: var(--muted); font-size: 12px; font-weight: 700;
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  td {
+    padding: 11px 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+    vertical-align: middle;
+    white-space: nowrap;
+  }
+  tr:hover td { background: rgba(255,255,255,0.03); }
+
+  .num-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 26px; height: 26px; border-radius: 7px;
+    font-weight: 800; font-size: 12px;
+    background: #27324a; color: #fff;
+  }
+  /* JRA Official 1-8 枠 Colors */
+  .waku-1 { background: #f8fafc; color: #0f172a; border: 1px solid #94a3b8; }
+  .waku-2 { background: #1e293b; color: #f8fafc; border: 1px solid #475569; }
+  .waku-3 { background: #dc2626; color: #fff; }
+  .waku-4 { background: #2563eb; color: #fff; }
+  .waku-5 { background: #eab308; color: #0f172a; }
+  .waku-6 { background: #16a34a; color: #fff; }
+  .waku-7 { background: #ea580c; color: #fff; }
+  .waku-8 { background: #ec4899; color: #fff; }
+
+  .prob-cell { display: flex; align-items: center; gap: 10px; min-width: 140px; }
+  .prob-bar-bg { flex: 1; height: 7px; background: rgba(255,255,255,0.08); border-radius: 4px; overflow: hidden; }
+  .prob-bar-fill { height: 100%; border-radius: 4px; background: linear-gradient(90deg, #10b981, #34d399); }
+  .prob-bar-fill.jp { background: linear-gradient(90deg, #e11d48, #fb7185); }
+
+  .tag-pill {
+    display: inline-block; padding: 3px 9px; border-radius: 6px;
+    font-size: 11px; font-weight: 700;
+  }
+  .tag-ev { background: rgba(16,185,129,0.18); color: #34d399; border: 1px solid rgba(16,185,129,0.4); }
+  .tag-main { background: rgba(245,158,11,0.16); color: #fbbf24; }
+  .tag-hot { background: rgba(244,63,94,0.18); color: #fb7185; }
+  .tag-sub { background: rgba(148,163,184,0.14); color: #cbd5e1; }
+  .tag-drop { background: linear-gradient(135deg, rgba(249,115,22,0.28), rgba(239,68,68,0.28)); color: #fdba74; border: 1px solid rgba(251,146,60,0.55); margin-left: 4px; }
+  .tag-kelly { background: rgba(59,130,246,0.18); color: #93c5fd; border: 1px solid rgba(59,130,246,0.45); margin-left: 4px; }
+
+  /* ===== Interactive SHAP Drawer ===== */
+  tr.runner-row { cursor: pointer; transition: background 0.12s; }
+  tr.runner-row:hover { background: rgba(59,130,246,0.09); }
+  tr.shap-drawer { display: none; background: rgba(10,15,28,0.88); }
+  tr.shap-drawer.open { display: table-row; }
+  .shap-panel {
+    padding: 12px 16px;
+    border-left: 3px solid var(--blue);
+    display: grid; grid-template-columns: 1fr 1fr; gap: 16px;
+  }
+  .shap-col-title { font-size: 11px; font-weight: 800; color: var(--muted); margin-bottom: 8px; }
+  .shap-item { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 12px; }
+  .shap-fname { width: 132px; color: #e2e8f0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .shap-bar-wrap { flex: 1; height: 7px; background: rgba(255,255,255,0.06); border-radius: 4px; overflow: hidden; }
+  .shap-bar-pos { height: 100%; background: linear-gradient(90deg, #059669, #34d399); border-radius: 4px; }
+  .shap-bar-neg { height: 100%; background: linear-gradient(90deg, #e11d48, #fb7185); border-radius: 4px; }
+  .shap-val { width: 48px; text-align: right; font-family: Consolas, monospace; font-weight: 700; font-size: 11.5px; }
+
+  .equity-card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 18px 20px; margin-bottom: 18px;
+  }
+  .equity-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+  .sub-small { font-size: 11px; color: var(--muted); display: block; margin-top: 2px; font-weight: 500; }
+
+  .tag-jup { background: rgba(139,92,246,0.22); color: #c4b5fd; border: 1px solid rgba(167,139,250,0.5); margin-left: 4px; }
+  .mini-bet-btn {
+    padding: 3px 8px; border-radius: 6px; border: 1px solid rgba(59,130,246,0.4);
+    background: rgba(59,130,246,0.14); color: #93c5fd; font-size: 11px; font-weight: 700;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .mini-bet-btn:hover { background: var(--blue); color: #fff; }
+
+  /* ===== Live Scorecard, Track Bias & Parlay Banners ===== */
+  .live-banner-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 14px; margin-bottom: 16px; }
+  .live-banner-box {
+    background: linear-gradient(135deg, rgba(16,185,129,0.10), rgba(15,23,42,0.92));
+    border: 1px solid rgba(16,185,129,0.32);
+    border-radius: 12px; padding: 13px 16px;
+  }
+  .live-banner-box.parlay {
+    background: linear-gradient(135deg, rgba(59,130,246,0.10), rgba(15,23,42,0.92));
+    border-color: rgba(59,130,246,0.32);
+  }
+  .result-strip {
+    margin-bottom: 16px; padding: 11px 15px; border-radius: 10px;
+    background: rgba(16,185,129,0.11); border: 1px solid rgba(16,185,129,0.35);
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;
+    font-size: 13px; font-weight: 700;
+  }
+
+  /* ===== 2D Visual Pace & Position Map ===== */
+  .pace-map-box {
+    margin: 14px 0 16px; padding: 12px 16px;
+    background: rgba(9,14,24,0.85); border: 1px solid var(--border); border-radius: 12px;
+  }
+  .pace-track {
+    position: relative; height: 158px; margin-top: 10px;
+    background: linear-gradient(180deg, rgba(16,185,129,0.10) 0%, rgba(15,23,42,0.65) 100%);
+    border-top: 2px dashed rgba(52,211,153,0.55);
+    border-bottom: 1px solid rgba(148,163,184,0.25);
+    border-radius: 8px; overflow: hidden;
+  }
+  .pace-track.dirt { background: linear-gradient(180deg, rgba(245,158,11,0.12) 0%, rgba(15,23,42,0.65) 100%); border-top-color: rgba(251,191,36,0.55); }
+  .pace-zone-line { position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255,255,255,0.06); }
+  .pace-zone-lbl { position: absolute; bottom: 5px; font-size: 10.5px; color: rgba(148,163,184,0.65); font-weight: 700; transform: translateX(-50%); }
+  .pace-rail-lbl { position: absolute; left: 8px; font-size: 10px; color: rgba(148,163,184,0.65); font-weight: 700; }
+  .pace-dot {
+    position: absolute; transform: translate(-50%, -50%);
+    padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 800;
+    display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;
+    box-shadow: 0 3px 10px rgba(0,0,0,0.45); border: 1px solid rgba(255,255,255,0.2);
+    z-index: 2; cursor: default;
+  }
+  .pace-dot.rk1 { background: #059669; color: #fff; border-color: #6ee7b7; z-index: 5; }
+  .pace-dot.rk23 { background: #d97706; color: #fff; border-color: #fde68a; z-index: 4; }
+  .pace-dot.rk-other { background: rgba(30,41,59,0.92); color: #cbd5e1; }
+
+  .exotic-grid {
+    margin-top: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px;
+  }
+  .exotic-card {
+    background: rgba(15,23,42,0.55); border: 1px solid var(--border);
+    border-radius: 10px; padding: 11px 14px;
+  }
+  .toast-msg {
+    position: fixed; bottom: 22px; right: 24px; z-index: 9999;
+    background: #059669; color: #fff; padding: 10px 18px; border-radius: 10px;
+    font-size: 13px; font-weight: 700; box-shadow: 0 8px 24px rgba(0,0,0,0.45);
+    display: none;
+  }
+
+  /* ===== Strategy Box ===== */
+  .strategy-box {
+    margin-top: 16px;
+    background: rgba(15,23,42,0.7);
+    border: 1px solid rgba(59,130,246,0.25);
+    border-radius: 12px;
+    padding: 14px 18px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 12px;
+  }
+  .strat-item-lbl { font-size: 11px; color: var(--muted); margin-bottom: 4px; font-weight: 700; }
+  .strat-item-val { font-size: 13px; font-weight: 700; color: #e2e8f0; }
+
+  /* ===== KPI Metric Cards ===== */
+  .kpi-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px;
+  }
+  .kpi-card {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 16px 18px;
+  }
+  .kpi-lbl { font-size: 12px; color: var(--muted); font-weight: 600; }
+  .kpi-val { font-size: 26px; font-weight: 900; margin-top: 6px; }
+
+  /* ===== Feature Weight Chart ===== */
+  .weights-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
+  .weight-row { display: flex; align-items: center; gap: 10px; margin-bottom: 9px; font-size: 13px; }
+  .weight-name { width: 155px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: #e2e8f0; font-weight: 600; }
+  .weight-bar-bg { flex: 1; height: 10px; background: rgba(255,255,255,0.06); border-radius: 5px; overflow: hidden; }
+  .weight-bar-fill { height: 100%; border-radius: 5px; }
+  .weight-pct { width: 54px; text-align: right; font-family: Consolas, monospace; font-weight: 700; color: #94a3b8; }
+
+  /* ===== Console Log Box ===== */
+  .console-box {
+    background: #070a0f;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    font-family: Consolas, "Microsoft JhengHei", monospace;
+    font-size: 12.5px;
+    line-height: 1.55;
+    color: #cbd5e1;
+    min-height: 360px;
+    max-height: 520px;
+    overflow: auto;
+    white-space: pre-wrap;
+  }
+
+  .empty-state {
+    text-align: center;
+    padding: 64px 20px;
+    color: var(--muted);
+    background: var(--card);
+    border: 1px dashed var(--border);
+    border-radius: 16px;
+  }
+  .empty-state .big-ico { font-size: 46px; margin-bottom: 12px; }
+  .empty-state h3 { color: var(--text); margin-bottom: 8px; font-size: 17px; }
+
+  .spinner {
+    display: inline-block; width: 16px; height: 16px;
+    border: 2.5px solid rgba(255,255,255,0.25);
+    border-top-color: #fff; border-radius: 50%;
+    animation: spin 0.7s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .view { display: none; }
+  .view.active { display: block; }
+
+  @media (max-width: 1100px) {
+    .podium-grid { grid-template-columns: 1fr; }
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .weights-grid { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+  <!-- Left Navigation Sidebar -->
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-icon">🏇</div>
+      <div>
+        <div class="brand-title">TurfQuant AI</div>
+        <div class="brand-sub">港日雙引擎量化賽馬</div>
+      </div>
+    </div>
+
+    <div class="nav-group-label">實戰預測</div>
+    <div class="nav-item active-hk" id="nav-hk" onclick="switchView('hk')">
+      <span>🇭🇰</span><span>香港賽馬 (HKJC)</span>
+    </div>
+    <div class="nav-item" id="nav-jp" onclick="switchView('jp')">
+      <span>🇯🇵</span><span>日本重賞 / G1 (JRA)</span>
+    </div>
+
+    <div class="nav-group-label" style="margin-top:10px;">分析與模型</div>
+    <div class="nav-item" id="nav-weights" onclick="switchView('weights')">
+      <span>📊</span><span>特徵權重視覺化</span>
+    </div>
+    <div class="nav-item" id="nav-backtest" onclick="switchView('backtest')">
+      <span>🏆</span><span>歷史無洩漏回測</span>
+    </div>
+    <div class="nav-item" id="nav-admin" onclick="switchView('admin')">
+      <span>⚙️</span><span>資料庫與模型訓練</span>
+    </div>
+
+    <div class="sidebar-footer">
+      <div class="mini-stat">
+        <div class="mini-stat-title"><span>🇭🇰 香港 31維三模型</span><span class="dot-g">● 就緒</span></div>
+        <div class="mini-stat-val" id="sb-hk-stat">載入中...</div>
+      </div>
+      <div class="mini-stat">
+        <div class="mini-stat-title"><span>🇯🇵 日本 G1 29維</span><span class="dot-r">● 就緒</span></div>
+        <div class="mini-stat-val" id="sb-jp-stat">載入中...</div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Main Workspace -->
+  <div class="main">
+    <header class="topbar">
+      <div>
+        <div class="page-title" id="topbar-title">🇭🇰 香港賽馬實戰預測與 EV 價值分析</div>
+        <div class="page-subtitle" id="topbar-sub">30 維度異質三模型 · Benter 市場融合 · Discounted Harville · TreeSHAP 決策拆解 · 1/4 凱利注碼</div>
+      </div>
+      <div id="topbar-status" style="font-size:12px; color:var(--muted);"></div>
+    </header>
+
+    <div class="content">
+
+      <!-- ================= VIEW 1: HKJC ================= -->
+      <section class="view active" id="view-hk">
+        <div class="control-card">
+          <div class="ctrl-group">
+            <input type="date" id="hk-date">
+            <span id="hk-date-chips" style="display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center;"></span>
+            <select id="hk-mkt-w" title="控制大眾賠率對 AI 勝率的影響比例">
+              <option value="0.15" selected>🧠 AI主導 (15%市場微調)</option>
+              <option value="0">🎯 純AI實力 (0%無視大眾)</option>
+              <option value="0.35">⚖️ 市場平衡 (35%市場)</option>
+            </select>
+            <label class="toggle-label" title="依據今日前幾場實際賽果的內外欄與放頭/後追偏差微調未跑場次"><input type="checkbox" id="hk-apply-bias" checked> 🧭 賽道偏差微調</label>
+            <label class="toggle-label"><input type="checkbox" id="hk-ignore-j"> 忽視騎練</label>
+            <label class="toggle-label"><input type="checkbox" id="hk-show-all"> 全場馬匹</label>
+            <label class="toggle-label" title="每 60 秒自動同步馬會最新賠率、開獎賽果與落飛雷達"><input type="checkbox" id="hk-auto-refresh" onchange="toggleAutoRefresh()"> 🔄 60秒刷新 <span id="auto-ref-cd" style="color:#34d399;"></span></label>
+          </div>
+          <div class="ctrl-group">
+            <button class="btn btn-hk" id="btn-hk-run" onclick="runHKPredict()">🚀 開始香港預測 + EV</button>
+          </div>
+        </div>
+        <div id="hk-dashboard-banners"></div>
+        <div id="hk-race-pills" class="race-pills"></div>
+        <div id="hk-results">
+          <div class="empty-state">
+            <div class="big-ico">🇭🇰</div>
+            <h3>準備就緒 · 選擇賽馬日即可進行 31 維度異質三模型預測</h3>
+            <p>支援 Benter 市場融合、位置 EV、臨場落飛雷達、1/4 凱利注碼，點擊任一馬匹即可展開 TreeSHAP AI 決策理由！</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= VIEW 2: JAPAN JRA ================= -->
+      <section class="view" id="view-jp">
+        <div class="control-card">
+          <div class="ctrl-group">
+            <input type="date" id="jp-date">
+            <span id="jp-date-chips" style="display:inline-flex;gap:8px;flex-wrap:wrap;align-items:center;"></span>
+            <input type="text" id="jp-race-id" placeholder="選填 race_id 或 netkeiba 網址" style="width:195px;">
+            <select id="jp-mkt-w" title="控制大眾賠率對 AI 勝率的影響比例">
+              <option value="0.15" selected>🧠 AI主導 (15%市場微調)</option>
+              <option value="0">🎯 純AI實力 (0%無視大眾)</option>
+              <option value="0.35">⚖️ 市場平衡 (35%市場)</option>
+            </select>
+            <label class="toggle-label"><input type="checkbox" id="jp-ignore-j"> 忽視騎練</label>
+            <label class="toggle-label"><input type="checkbox" id="jp-show-all"> 全場馬匹</label>
+          </div>
+          <div class="ctrl-group">
+            <button class="btn btn-jp" id="btn-jp-run" onclick="runJPPredict()">🚀 預測日本重賞 / G1</button>
+          </div>
+        </div>
+        <div id="jp-results">
+          <div class="empty-state">
+            <div class="big-ico">🇯🇵</div>
+            <h3>日本 JRA 重賞 / G1 29 維度異質三模型引擎</h3>
+            <p>支援 netkeiba + 香港馬會越洋轉播雙資料源備援、上がり3F 末腳速勢、TreeSHAP 拆解與繁中馬名同步。</p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= VIEW 3: WEIGHTS ================= -->
+      <section class="view" id="view-weights">
+        <div class="weights-grid" id="weights-container">
+          <div class="empty-state">正在載入三模型特徵權重圖表...</div>
+        </div>
+      </section>
+
+      <!-- ================= VIEW 4: BACKTEST ================= -->
+      <section class="view" id="view-backtest">
+        <div class="equity-card" id="equity-card">
+          <div class="equity-head">
+            <div>
+              <div style="font-size:15px; font-weight:800;">📈 香港最近 35 賽馬日嚴格樣本外 · 1/4 凱利價值投注資金曲線</div>
+              <div style="font-size:12px; color:var(--muted); margin-top:3px;" id="equity-sub">正在載入樣本外回測統計...</div>
+            </div>
+            <div class="badges" id="equity-badges"></div>
+          </div>
+          <div id="equity-svg-wrap" style="width:100%; height:130px;"></div>
+        </div>
+        <div class="control-card">
+          <div class="ctrl-group">
+            <button class="btn btn-jp" id="btn-bt-jp" onclick="runTaskStream('jra_backtest.py', [], 'bt-console')">🏆 2026 日本 G1 無洩漏回測</button>
+            <input type="date" id="bt-hk-date">
+            <button class="btn btn-hk" id="btn-bt-hk-day" onclick="runHKDayBacktest()">📊 香港單日真實回測</button>
+            <button class="btn btn-ghost" id="btn-bt-hk-all" onclick="runTaskStream('auto_backtest.py', [], 'bt-console')">📈 香港近 35 天總回測</button>
+          </div>
+          <button class="btn btn-ghost" onclick="stopRunningTask()">⏹️ 中止</button>
+        </div>
+        <div class="console-box" id="bt-console">點擊上方按鈕執行嚴格無洩漏歷史回測（含獨贏命中率、前三涵蓋率與真實派彩 ROI）...</div>
+      </section>
+
+      <!-- ================= VIEW 5: ADMIN / DB & TRAIN ================= -->
+      <section class="view" id="view-admin">
+        <div class="kpi-grid" id="admin-kpis">
+          <div class="kpi-card"><div class="kpi-lbl">🇭🇰 香港資料庫最新賽日</div><div class="kpi-val" id="kpi-hk-date">--</div></div>
+          <div class="kpi-card"><div class="kpi-lbl">🇭🇰 香港純AI / Benter獨贏</div><div class="kpi-val" style="color:#34d399" id="kpi-hk-acc">--</div></div>
+          <div class="kpi-card"><div class="kpi-lbl">🇯🇵 日本 JRA 重賞總場次</div><div class="kpi-val" id="kpi-jp-races">--</div></div>
+          <div class="kpi-card"><div class="kpi-lbl">🇯🇵 日本純 G1 獨贏 / ROI</div><div class="kpi-val" style="color:#fb7185" id="kpi-jp-acc">--</div></div>
+        </div>
+        <div class="control-card">
+          <div class="ctrl-group">
+            <button class="btn btn-hk" onclick="runTaskStream('main.py', [], 'admin-console')">📥 更新香港資料庫</button>
+            <button class="btn btn-ghost" onclick="runTaskStream('auto_tune_ai.py', [], 'admin-console')">🧠 重訓香港 31 維三模型</button>
+            <button class="btn btn-jp" onclick="runTaskStream('jra_scraper.py', [], 'admin-console')">📥 更新日本 JRA 資料庫</button>
+            <button class="btn btn-ghost" onclick="runTaskStream('jra_train.py', [], 'admin-console')">🧠 重訓日本 29 維三模型</button>
+          </div>
+          <button class="btn btn-ghost" onclick="stopRunningTask()">⏹️ 中止任務</button>
+        </div>
+        <div class="console-box" id="admin-console">在此一鍵增量更新港日賽馬資料庫，或重新啟動異質三模型（XGB + LGBM + Cls）無洩漏尋優訓練...</div>
+      </section>
+
+    </div>
+  </div>
+  <div class="toast-msg" id="toast-msg"></div>
+
+<script>
+let hkAllRaces = [];
+let hkSelectedIdx = 0;
+let activeStream = null;
+let autoRefreshTimer = null;
+let autoRefreshCountdown = 60;
+
+function setDate(id, val) { document.getElementById(id).value = val; }
+function setJpPreset(val) {
+  document.getElementById('jp-date').value = val;
+  document.getElementById('jp-race-id').value = '';
+}
+
+function toggleAutoRefresh() {
+  const on = document.getElementById('hk-auto-refresh').checked;
+  const cdEl = document.getElementById('auto-ref-cd');
+  if (autoRefreshTimer) { clearInterval(autoRefreshTimer); autoRefreshTimer = null; }
+  if (!on) { cdEl.textContent = ''; return; }
+  autoRefreshCountdown = 60;
+  cdEl.textContent = `(${autoRefreshCountdown}s)`;
+  autoRefreshTimer = setInterval(() => {
+    autoRefreshCountdown -= 1;
+    if (autoRefreshCountdown <= 0) {
+      autoRefreshCountdown = 60;
+      if (document.getElementById('view-hk').classList.contains('active')) {
+        runHKPredict(true);
+      }
+    }
+    cdEl.textContent = `(${autoRefreshCountdown}s)`;
+  }, 1000);
+}
+
+function switchView(v) {
+  document.querySelectorAll('.view').forEach(el => el.classList.remove('active'));
+  document.getElementById('view-' + v).classList.add('active');
+  document.querySelectorAll('.nav-item').forEach(el => el.classList.remove('active-hk','active-jp','active-blue'));
+  const nav = document.getElementById('nav-' + v);
+  if (v === 'hk') nav.classList.add('active-hk');
+  else if (v === 'jp') nav.classList.add('active-jp');
+  else nav.classList.add('active-blue');
+
+  const titles = {
+    hk: ['🇭🇰 香港賽馬實戰預測與 EV 價值分析', '31 維度三模型 · 即時開獎戰報 · 賽道偏差雷達 · 2D 走位沙盤 · 連贏/位置Q EV 掃描'],
+    jp: ['🇯🇵 日本中央競馬 (JRA) 重賞 / G1 預測', '29 維度日本三模型 · netkeiba + Yahoo競馬 + 馬會三重備援 · 2D 走位沙盤 · TreeSHAP'],
+    weights: ['📊 港日三模型特徵權重視覺化', '比較香港 31 維度與日本 29 維度決策權重 (XGBRanker + LGBMRanker + XGBClassifier)'],
+    backtest: ['🏆 嚴格樣本外無洩漏歷史回測與資金曲線', '採用切分前模型與歷史截斷快照，呈現真實命中率、1/4 凱利資金曲線與最大回撤'],
+    admin: ['⚙️ 資料庫管理與模型訓練中心', '一鍵增量更新 HKJC / 低速防封更新 JRA 資料庫與異質三模型尋優重訓']
+  };
+  document.getElementById('topbar-title').textContent = titles[v][0];
+  document.getElementById('topbar-sub').textContent = titles[v][1];
+
+  if (v === 'weights') loadWeights();
+  if (v === 'admin' || v === 'backtest') loadStatus();
+}
+
+function renderEquityCurve(hk) {
+  const wrap = document.getElementById('equity-svg-wrap');
+  const sub = document.getElementById('equity-sub');
+  const badges = document.getElementById('equity-badges');
+  const pts = hk.equity_curve || [];
+  if (!pts.length) {
+    sub.textContent = '請先在「資料庫與模型訓練」重訓 31 維香港模型以產生最新 35 日資金曲線。';
+    wrap.innerHTML = '';
+    return;
+  }
+  const endB = pts[pts.length - 1].bankroll;
+  sub.textContent = `純 AI 獨贏 ${hk.top1}% / 前三 ${hk.top3}%  ➔  Benter 混合獨贏 ${hk.hybrid_top1}% / 前三 ${hk.hybrid_top3}%  （本金 100 起步 ➔ 期末 ${endB.toFixed(1)}）`;
+  badges.innerHTML = `
+    <span class="badge badge-turf">ROI ${hk.kelly_roi}</span>
+    <span class="badge badge-zh">總注數 ${hk.kelly_bets} 注</span>
+    <span class="badge badge-dirt">最大回撤 ${hk.kelly_max_dd}</span>
+  `;
+  const vals = pts.map(p => p.bankroll);
+  const minV = Math.min(...vals, 98);
+  const maxV = Math.max(...vals, 102);
+  const span = Math.max(maxV - minV, 1);
+  const W = 760, H = 120, pad = 12;
+  const coords = pts.map((p, idx) => {
+    const x = pad + (idx / Math.max(pts.length - 1, 1)) * (W - 2 * pad);
+    const y = H - pad - ((p.bankroll - minV) / span) * (H - 2 * pad);
+    return [x.toFixed(1), y.toFixed(1)];
+  });
+  const baseY = (H - pad - ((100 - minV) / span) * (H - 2 * pad)).toFixed(1);
+  const lineStr = coords.map(c => c.join(',')).join(' ');
+  const areaStr = `${coords[0][0]},${H - pad} ${lineStr} ${coords[coords.length - 1][0]},${H - pad}`;
+  const strokeCol = endB >= 100 ? '#34d399' : '#fb7185';
+  wrap.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%; height:100%;">
+      <defs>
+        <linearGradient id="eqGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${strokeCol}" stop-opacity="0.32"/>
+          <stop offset="100%" stop-color="${strokeCol}" stop-opacity="0.0"/>
+        </linearGradient>
+      </defs>
+      <line x1="${pad}" y1="${baseY}" x2="${W - pad}" y2="${baseY}" stroke="rgba(148,163,184,0.3)" stroke-dasharray="4,4"/>
+      <polygon points="${areaStr}" fill="url(#eqGrad)"/>
+      <polyline points="${lineStr}" fill="none" stroke="${strokeCol}" stroke-width="2.5" stroke-linejoin="round"/>
+    </svg>
+  `;
+}
+
+async function loadStatus() {
+  try {
+    const res = await fetch('/api/status');
+    const d = await res.json();
+    const hybTxt = d.hk.hybrid_top1 && d.hk.hybrid_top1 !== '--' ? `混合 ${d.hk.hybrid_top1}% · 前三 ${d.hk.hybrid_top3}%` : `獨贏 ${d.hk.top1}% · 前三 ${d.hk.top3}%`;
+    document.getElementById('sb-hk-stat').textContent = hybTxt;
+    document.getElementById('sb-jp-stat').textContent = `G1獨贏 ${d.jp.g1_top1}% · ROI ${d.jp.g1_roi}`;
+    document.getElementById('kpi-hk-date').textContent = d.hk.latest_date || '--';
+    document.getElementById('kpi-hk-acc').textContent = `${d.hk.top1}% / ${d.hk.hybrid_top1}%`;
+    document.getElementById('kpi-jp-races').textContent = `${d.jp.races} 場 (G1 ${d.jp.g1_cnt})`;
+    document.getElementById('kpi-jp-acc').textContent = `${d.jp.g1_top1}% / ${d.jp.g1_roi}`;
+    document.getElementById('topbar-status').textContent = `香港最新賽果: ${d.hk.latest_date} ｜ 日本重賞: ${d.jp.races} 場`;
+    renderEquityCurve(d.hk);
+  } catch (e) {}
+}
+
+function renderTag(r) {
+  let out = '';
+  if (r.ev !== null && r.ev !== undefined) {
+    if (r.ev >= 1.15 && r.win_prob >= 0.08) out = `<span class="tag-pill tag-ev">💎 高EV (${r.ev.toFixed(2)})</span>`;
+    else if (r.ev >= 1.02 && r.win_prob >= 0.09) out = `<span class="tag-pill tag-main">⚡ 合理 (${r.ev.toFixed(2)})</span>`;
+    else if (r.ev < 0.78 && r.live_odds <= 3.5) out = `<span class="tag-pill tag-hot">⚠️ 偏熱 (${r.ev.toFixed(2)})</span>`;
+    else out = `<span class="tag-pill tag-sub">EV ${r.ev.toFixed(2)}</span>`;
+  } else {
+    if (r.rank === 1 && r.win_prob >= 0.22) out = `<span class="tag-pill tag-ev">👑 重心馬膽</span>`;
+    else if (r.rank <= 3 && r.win_prob >= 0.12) out = `<span class="tag-pill tag-main">⭐ 主力爭勝</span>`;
+    else if (r.rank <= 4) out = `<span class="tag-pill tag-sub">🎯 配腳伏兵</span>`;
+  }
+  if (r.strong_jockey_up) out += `<span class="tag-pill tag-jup" title="今仗鞍上人實力明顯高於上仗騎師">🔼 強配</span>`;
+  if (r.smart_money) out += `<span class="tag-pill tag-drop">🔥 落飛共振</span>`;
+  if (r.kelly_pct && r.kelly_pct > 0) out += `<span class="tag-pill tag-kelly">💰 ${r.kelly_pct.toFixed(1)}%</span>`;
+  return out;
+}
+
+function toggleShap(id) {
+  const el = document.getElementById(id);
+  if (el) el.classList.toggle('open');
+}
+
+function renderShapPanel(r) {
+  const sh = r.shap || { pros: [], cons: [] };
+  const maxImp = Math.max(
+    ...[...(sh.pros || []), ...(sh.cons || [])].map(x => Math.abs(x.impact)),
+    0.25
+  );
+  const mkList = (arr, isPos) => {
+    if (!arr || !arr.length) return '<div style="font-size:12px;color:var(--muted);">無顯著偏離同場平均因子</div>';
+    return arr.map(x => {
+      const w = Math.min(100, (Math.abs(x.impact) / maxImp) * 100);
+      const sign = x.impact > 0 ? '+' : '';
+      return `
+        <div class="shap-item">
+          <div class="shap-fname" title="${x.feature} (原值 ${x.raw})">${x.feature}</div>
+          <div class="shap-bar-wrap"><div class="${isPos ? 'shap-bar-pos' : 'shap-bar-neg'}" style="width:${w}%"></div></div>
+          <div class="shap-val" style="color:${isPos ? '#34d399' : '#fb7185'}">${sign}${x.impact.toFixed(2)}</div>
+        </div>
+      `;
+    }).join('');
+  };
+  return `
+    <div class="shap-panel">
+      <div>
+        <div class="shap-col-title">🟢 AI 加分優勢（相對同場對手 · TreeSHAP）</div>
+        ${mkList(sh.pros, true)}
+      </div>
+      <div>
+        <div class="shap-col-title">🔴 AI 扣分風險（相對同場對手 · TreeSHAP）</div>
+        ${mkList(sh.cons, false)}
+      </div>
+    </div>
+  `;
+}
+
+function renderPaceMap(race, isJP) {
+  const pm = race.pace_map;
+  if (!pm || !pm.points || !pm.points.length) return '';
+  const dots = pm.points.map(pt => {
+    const cls = pt.rank === 1 ? 'rk1' : (pt.rank <= 3 ? 'rk23' : 'rk-other');
+    const shortN = pt.name.length > 4 ? pt.name.slice(0, 4) : pt.name;
+    return `
+      <div class="pace-dot ${cls}" style="left:${pt.x}%; top:${pt.y}%;"
+           title="AI #${pt.rank} (${pt.horse_no}) ${pt.name}｜檔位 ${pt.draw}｜預期早段走位 ${pt.ep} (${pt.style})">
+        <span>${pt.horse_no}</span><span style="font-weight:600;font-size:10.5px;">${shortN}</span>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="pace-map-box">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <span style="font-size:12.5px; font-weight:800; color:#e2e8f0;">🗺️ 2D 步速與跑道走位推演沙盤（左=快放領前 ➔ 右=留後衝刺；上=內欄省位 ➔ 下=外疊蝕位）</span>
+        <span style="font-size:12px; font-weight:700; color:#fbbf24;">${pm.regime}</span>
+      </div>
+      <div class="pace-track ${race.is_dirt ? 'dirt' : ''}">
+        <div class="pace-rail-lbl" style="top:4px; color:#34d399;">▲ 內欄 (1檔貼欄)</div>
+        <div class="pace-rail-lbl" style="bottom:20px;">▼ 大外檔外疊</div>
+        <div class="pace-zone-line" style="left:25%"></div>
+        <div class="pace-zone-line" style="left:50%"></div>
+        <div class="pace-zone-line" style="left:75%"></div>
+        <div class="pace-zone-lbl" style="left:12.5%">⚡ 領放區</div>
+        <div class="pace-zone-lbl" style="left:37.5%">🏇 好位跟前</div>
+        <div class="pace-zone-lbl" style="left:62.5%">⚖️ 中團儲力</div>
+        <div class="pace-zone-lbl" style="left:87.5%">🚀 直路後追</div>
+        ${dots}
+      </div>
+    </div>
+  `;
+}
+
+function renderExoticEV(race) {
+  const ex = race.exotic_ev;
+  if (!ex || ((!ex.qin || !ex.qin.length) && (!ex.qpl || !ex.qpl.length))) return '';
+  const fmtList = (arr, emptyTxt) => {
+    if (!arr || !arr.length) return `<div style="font-size:12px; color:var(--muted);">${emptyTxt}</div>`;
+    return arr.map((x, idx) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; padding:5px 0; border-bottom:1px dashed rgba(255,255,255,0.06); font-size:12.5px;">
+        <div><strong style="color:#e2e8f0;">#${idx+1} [${x.pair}]</strong> ${x.label}</div>
+        <div>
+          <span style="color:#94a3b8; margin-right:8px;">機率 ${x.prob}%</span>
+          <span style="color:#fbbf24; font-weight:700; margin-right:8px;">${x.odds.toFixed(1)}倍</span>
+          <span class="tag-pill ${x.ev >= 1.12 ? 'tag-ev' : 'tag-main'}">EV ${x.ev.toFixed(2)}</span>
+        </div>
+      </div>
+    `).join('');
+  };
+  return `
+    <div class="exotic-grid">
+      <div class="exotic-card">
+        <div style="font-size:12px; font-weight:800; color:#34d399; margin-bottom:6px;">💎 即時連贏 (QIN) 高期望值黃金配對 Top 3</div>
+        ${fmtList(ex.qin, '尚無正期望值連贏配對或彩池未開售')}
+      </div>
+      <div class="exotic-card">
+        <div style="font-size:12px; font-weight:800; color:#60a5fa; margin-bottom:6px;">🛡️ 即時位置 Q (QPL) 高期望值穩健配對 Top 3</div>
+        ${fmtList(ex.qpl, '尚無正期望值位置Q配對或彩池未開售')}
+      </div>
+    </div>
+  `;
+}
+
+function renderHKDashboardBanners(data) {
+  const box = document.getElementById('hk-dashboard-banners');
+  const sc = data.scorecard || {};
+  const tb = data.track_bias || {};
+  const parlays = data.parlays || [];
+
+  const scTxt = sc.completed > 0
+    ? `✅ 今日已開獎 <strong>${sc.completed} / ${sc.total_races}</strong> 場 ｜ 🥇 AI 首選命中頭馬 <strong style="color:#34d399">${sc.win_hits}</strong> 場 ｜ 🎯 前三涵蓋頭馬 <strong>${sc.top3_hits}</strong> 場 ｜ 🔗 膽拖命中連贏 <strong style="color:#fbbf24">${sc.quinella_hits}</strong> 場`
+    : `⏳ 今日 ${sc.total_races} 場賽事尚未開跑（開跑後將即時同步每場開獎結果與賽道偏差！）`;
+
+  const parlayHTML = parlays.length
+    ? parlays.map(p => `<div style="margin-top:5px; font-size:12.5px;"><strong style="color:#93c5fd">${p.type}：</strong><span style="color:#fff;font-weight:700;">${p.legs}</span> <span style="color:var(--muted);font-size:11.5px;">(${p.note})</span></div>`).join('')
+    : '<div style="font-size:12px; color:var(--muted);">全日賽事已結束或不足兩場可串關</div>';
+
+  box.innerHTML = `
+    <div class="live-banner-grid">
+      <div class="live-banner-box">
+        <div style="font-size:13px; color:#e2e8f0; margin-bottom:6px;">🏆 <strong>當日即時對帳戰報 & 跑道偏差雷達</strong></div>
+        <div style="font-size:12.5px; color:#cbd5e1; margin-bottom:5px;">${scTxt}</div>
+        <div style="font-size:12px; color:#fde68a;">🧭 ${tb.summary || '跑道偏差分析待開跑後啟動'}</div>
+      </div>
+      <div class="live-banner-box parlay">
+        <div style="font-size:13px; color:#e2e8f0; margin-bottom:4px;">🔗 <strong>跨場次過關組合優化推薦 (All-Up)</strong></div>
+        ${parlayHTML}
+      </div>
+    </div>
+  `;
+}
+
+function renderRaceCard(race, mode) {
+  const isJP = mode === 'jp';
+  const top3 = race.runners.slice(0, 3);
+  const showAll = document.getElementById(isJP ? 'jp-show-all' : 'hk-show-all').checked;
+  const list = showAll ? race.runners : race.runners.slice(0, 8);
+  const maxProb = Math.max(...race.runners.map(x => x.win_prob), 0.25);
+
+  let resultStripHTML = '';
+  if (race.live_result) {
+    const lr = race.live_result;
+    let hitBadge = `<span class="tag-pill tag-sub">頭馬為 AI #${lr.winner_ai_rank}</span>`;
+    if (lr.hit_win && lr.hit_quinella) hitBadge = `<span class="tag-pill tag-ev">🎯 AI 首選獨贏 + 連贏雙重命中！</span>`;
+    else if (lr.hit_win) hitBadge = `<span class="tag-pill tag-ev">🎯 AI 首選直接命中獨贏！</span>`;
+    else if (lr.hit_quinella) hitBadge = `<span class="tag-pill tag-main">🎯 膽拖命中連贏！</span>`;
+    else if (lr.hit_top3_win) hitBadge = `<span class="tag-pill tag-main">✅ AI 前三選命中頭馬！</span>`;
+    resultStripHTML = `
+      <div class="result-strip">
+        <div>🏁 <strong>官方開獎賽果：</strong>🥇 (${lr.winner_no}) ${lr.winner_name}${lr.winner_odds ? ' <span style="color:#fbbf24">['+lr.winner_odds+'倍]</span>' : ''} &nbsp;🥈 ${lr.second_str} &nbsp;🥉 ${lr.third_str}</div>
+        <div>${hitBadge}</div>
+      </div>
+    `;
+  }
+
+  const podiumHTML = top3.map((r, i) => `
+    <div class="podium-card p${i+1}">
+      <div class="podium-top">
+        <span class="podium-rank">${i===0?'🥇 AI 本命首選':(i===1?'🥈 實力次選':'🥉 爭勝三選')}</span>
+        ${renderTag(r)}
+      </div>
+      <div class="podium-name">
+        <span class="num-badge ${isJP ? 'waku-' + r.waku : ''}">${r.horse_no}</span>
+        <span>${r.name}</span>
+      </div>
+      <div class="podium-meta">${r.jockey} · ${isJP ? (r.sex_age + ' · ' + r.weight + 'kg') : ('檔位 ' + r.draw + ' · ' + r.weight + '磅 · 評分 ' + r.rating)}</div>
+      <div class="podium-nums">
+        <div class="podium-prob">${(r.win_prob*100).toFixed(1)}%</div>
+        <div class="podium-sub">
+          ${race.benter_active ? '純AI ' + (r.ai_win_prob*100).toFixed(1) + '% ｜ ' : ''}入位 ${(r.place_prob*100).toFixed(1)}% ｜ 合理 ${r.fair_odds.toFixed(1)}倍${r.live_odds ? ' ｜ 獨贏 ' + r.live_odds.toFixed(1) + '倍' : ''}
+        </div>
+      </div>
+    </div>
+  `).join('');
+
+  const rowsHTML = list.map((r, idx) => {
+    const pct = Math.min(100, (r.win_prob / maxProb) * 100);
+    const drawerId = `shap-${mode}-${race.race_no}-${r.horse_no}-${idx}`;
+    const oddsCell = r.live_odds
+      ? `<span style="font-weight:700; color:#fbbf24">${r.live_odds.toFixed(1)}倍</span>` +
+        (r.live_pla_odds ? `<span class="sub-small">位 ${r.live_pla_odds.toFixed(1)}倍${r.place_ev ? ' (EV '+r.place_ev.toFixed(2)+')' : ''}</span>` : '')
+      : '--';
+    const safeTitle = (race.title || '').replace(/'/g, '');
+    const safeName = (r.name || '').replace(/'/g, '');
+    return `
+      <tr class="runner-row" onclick="toggleShap('${drawerId}')" title="點擊展開 AI 決策理由 (TreeSHAP)">
+        <td style="font-weight:800; color:${r.rank===1?'#34d399':'#94a3b8'}">#${r.rank}</td>
+        <td><span class="num-badge ${isJP ? 'waku-' + r.waku : ''}">${r.horse_no}</span></td>
+        <td style="font-weight:700; font-size:14px;">${r.name} <span style="font-size:10px;color:var(--muted);">▾</span></td>
+        <td>${r.jockey}</td>
+        <td>${isJP ? (r.waku + '枠 / ' + r.sex_age) : (r.draw + ' 檔')}</td>
+        <td>${isJP ? (r.weight.toFixed(1) + ' kg') : (r.weight.toFixed(0) + ' 磅')}</td>
+        <td>${isJP ? (r.agari_z >= 0 ? '+' : '') + r.agari_z.toFixed(2) : r.rating}</td>
+        <td>
+          <div class="prob-cell">
+            <span style="font-weight:800; width:44px;">${(r.win_prob*100).toFixed(1)}%</span>
+            <div class="prob-bar-bg"><div class="prob-bar-fill ${isJP?'jp':''}" style="width:${pct}%"></div></div>
+          </div>
+          ${race.benter_active ? `<span class="sub-small">純基本面 ${(r.ai_win_prob*100).toFixed(1)}%</span>` : ''}
+        </td>
+        <td style="color:#cbd5e1">${(r.place_prob*100).toFixed(1)}%</td>
+        <td style="color:#94a3b8">${r.fair_odds.toFixed(1)}倍</td>
+        <td>${oddsCell}</td>
+        <td>${renderTag(r)}</td>
+      </tr>
+      <tr class="shap-drawer" id="${drawerId}">
+        <td colspan="12" style="padding:0; border-bottom:1px solid var(--border);">${renderShapPanel(r)}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const st = race.strategy || {};
+  const goingTxt = race.going || '待公佈';
+  const goingBkt = race.going_bucket || 'GOOD';
+  let goingBadgeHTML = '';
+  if (goingTxt === '待公佈') {
+    goingBadgeHTML = `<span class="badge">☁️ 場地：待公佈</span>`;
+  } else if (goingBkt === 'YIELD') {
+    goingBadgeHTML = `<span class="badge badge-going-yield">🌧️ ${goingTxt}</span>`;
+  } else if (goingBkt === 'FAST') {
+    goingBadgeHTML = `<span class="badge badge-going-fast">☀️ ${goingTxt}</span>`;
+  } else {
+    goingBadgeHTML = `<span class="badge badge-going-good">🌿 ${goingTxt}</span>`;
+  }
+  return `
+    <div class="race-card">
+      <div class="race-header">
+        <div class="race-title">
+          <span>${race.title}</span>
+          ${race.is_g1 ? '<span class="badge badge-g1">🏆 國際一級賽 G1</span>' : ''}
+          ${race.benter_active
+            ? `<span class="badge badge-zh">🧠 AI ${Math.round((1 - (race.market_weight || 0.15))*100)}% / 市場 ${Math.round((race.market_weight || 0.15)*100)}%</span>`
+            : `<span class="badge badge-turf">🎯 純 AI 基本面 (無視大眾)</span>`}
+          ${race.bias_applied ? '<span class="badge badge-dirt">🧭 已套用今日偏差微調</span>' : ''}
+        </div>
+        <div class="badges">
+          <span class="badge ${race.is_dirt ? 'badge-dirt' : 'badge-turf'}">${race.surface_label}</span>
+          ${goingBadgeHTML}
+          <span class="badge">${race.distance}m</span>
+          <span class="badge">${race.class_label}</span>
+          ${race.source_tag ? `<span class="badge">${race.source_tag}</span>` : ''}
+          ${race.zh_synced ? `<span class="badge badge-zh">繁中馬名 ${race.zh_synced} 匹</span>` : ''}
+        </div>
+      </div>
+
+      ${resultStripHTML}
+      <div class="podium-grid">${podiumHTML}</div>
+      ${renderPaceMap(race, isJP)}
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>排名</th><th>馬號</th><th>馬名 (點擊看理由)</th><th>騎師</th>
+              <th>${isJP ? '枠/性齢' : '檔位'}</th>
+              <th>${isJP ? '斤量' : '實磅'}</th>
+              <th>${isJP ? '末腳3F' : '評分'}</th>
+              <th>${race.benter_active ? '融合勝率' : 'AI 勝率'}</th><th>Harville入位</th><th>合理賠率</th><th>即時獨贏/位置</th><th>價值 / 強配 / 凱利</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHTML}</tbody>
+        </table>
+      </div>
+
+      ${renderExoticEV(race)}
+
+      <div class="strategy-box">
+        <div><div class="strat-item-lbl">🎯 連贏 / 馬連膽拖 (Discounted Harville)</div><div class="strat-item-val">${st.quinella || '--'}</div></div>
+        <div><div class="strat-item-lbl">🎲 三重彩 / 三連複核心</div><div class="strat-item-val">${st.tierce || '--'}</div></div>
+        <div><div class="strat-item-lbl">💰 1/4 凱利資金管理建議</div><div class="strat-item-val" style="color:#34d399">${st.kelly_pick || '--'}</div></div>
+        <div><div class="strat-item-lbl">⭐ 戰局結構診斷</div><div class="strat-item-val" style="color:#60a5fa">${st.verdict || '--'}</div></div>
+      </div>
+    </div>
+  `;
+}
+
+async function runHKPredict(silent=false) {
+  const btn = document.getElementById('btn-hk-run');
+  const dt = document.getElementById('hk-date').value.replace(/-/g, '/');
+  const ig = document.getElementById('hk-ignore-j').checked ? 1 : 0;
+  const ab = document.getElementById('hk-apply-bias').checked ? 1 : 0;
+  const mw = document.getElementById('hk-mkt-w').value;
+  if (!silent) {
+    btn.disabled = true;
+    btn.innerHTML = '<span class="spinner"></span> 連線馬會運算中...';
+    document.getElementById('hk-dashboard-banners').innerHTML = '';
+    document.getElementById('hk-race-pills').innerHTML = '';
+    document.getElementById('hk-results').innerHTML = '<div class="empty-state"><div class="big-ico">⏳</div><h3>正在同步馬會排位表、獨贏/位置/連贏賠率、當日賽果與 31 維三模型推演...</h3></div>';
+  }
+
+  try {
+    const res = await fetch(`/api/predict/hk?date=${encodeURIComponent(dt)}&ignore_jockey=${ig}&market_w=${encodeURIComponent(mw)}&apply_bias=${ab}`);
+    const data = await res.json();
+    if (!data.ok || !data.races.length) {
+      if (!silent) {
+        document.getElementById('hk-results').innerHTML = `<div class="empty-state"><div class="big-ico">⚠️</div><h3>${data.error || '找不到該日期的香港排位表'}</h3><p>馬會一般於賽前 2~3 天中午公佈排位表。</p></div>`;
+      }
+    } else {
+      hkAllRaces = data.races;
+      renderHKDashboardBanners(data);
+      const firstUnrun = hkAllRaces.findIndex(x => !x.live_result);
+      const defIdx = firstUnrun >= 0 ? firstUnrun : 0;
+      renderHKPills(silent ? Math.min(hkSelectedIdx, hkAllRaces.length - 1) : defIdx);
+    }
+  } catch (e) {
+    if (!silent) {
+      const msg = String(e).includes('Failed to fetch')
+        ? '本地背景 AI 引擎尚未啟動或已被關閉，請重新雙擊「啟動桌面版_AI預測.bat」！'
+        : `連線發生錯誤：${e}`;
+      document.getElementById('hk-results').innerHTML = `<div class="empty-state"><div class="big-ico">🔌</div><h3>${msg}</h3></div>`;
+    }
+  } finally {
+    if (!silent) {
+      btn.disabled = false;
+      btn.innerHTML = '🚀 開始香港預測 + EV';
+    }
+  }
+}
+
+function renderHKPills(selectedIdx) {
+  hkSelectedIdx = selectedIdx;
+  const pillsEl = document.getElementById('hk-race-pills');
+  let html = `<div class="race-pill ${selectedIdx===-1?'active':''}" onclick="renderHKPills(-1)">全部場次 (${hkAllRaces.length})</div>`;
+  hkAllRaces.forEach((r, idx) => {
+    let icon = r.is_g1 ? ' 🏆' : '';
+    if (r.live_result) icon += r.live_result.hit_win ? ' 🎯' : ' ✓';
+    html += `<div class="race-pill ${selectedIdx===idx?'active':''}" onclick="renderHKPills(${idx})">第 ${r.race_no} 場${icon}</div>`;
+  });
+  pillsEl.innerHTML = html;
+
+  const target = selectedIdx === -1 ? hkAllRaces : [hkAllRaces[selectedIdx]];
+  document.getElementById('hk-results').innerHTML = target.map(r => renderRaceCard(r, 'hk')).join('');
+}
+
+async function runJPPredict() {
+  const btn = document.getElementById('btn-jp-run');
+  const dt = document.getElementById('jp-date').value.replace(/-/g, '/');
+  const rid = document.getElementById('jp-race-id').value.trim();
+  const ig = document.getElementById('jp-ignore-j').checked ? 1 : 0;
+  const mw = document.getElementById('jp-mkt-w').value;
+  btn.disabled = true;
+  btn.innerHTML = '<span class="spinner"></span> 擷取日本馬柱與馬會繁中...';
+  document.getElementById('jp-results').innerHTML = '<div class="empty-state"><div class="big-ico">⏳</div><h3>正在連線 netkeiba（含馬會越洋轉播自動備援），執行 29 維三模型運算...</h3></div>';
+
+  try {
+    const res = await fetch(`/api/predict/jp?date=${encodeURIComponent(dt)}&race_id=${encodeURIComponent(rid)}&ignore_jockey=${ig}&market_w=${encodeURIComponent(mw)}`);
+    const data = await res.json();
+    if (!data.ok || !data.races.length) {
+      document.getElementById('jp-results').innerHTML = `<div class="empty-state"><div class="big-ico">⚠️</div><h3>${data.error || '該日期尚未公佈 JRA 重賞出馬表'}</h3><p>JRA 通常於每週五上午公佈週六日排位，也可直接貼上 netkeiba 12 碼 race_id。</p></div>`;
+    } else {
+      document.getElementById('jp-results').innerHTML = data.races.map(r => renderRaceCard(r, 'jp')).join('');
+    }
+  } catch (e) {
+    const msg = String(e).includes('Failed to fetch')
+      ? '本地背景 AI 引擎尚未啟動或已被關閉，請重新雙擊「啟動桌面版_AI預測.bat」！'
+      : `連線發生錯誤：${e}`;
+    document.getElementById('jp-results').innerHTML = `<div class="empty-state"><div class="big-ico">🔌</div><h3>${msg}</h3></div>`;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '🚀 預測日本重賞 / G1';
+  }
+}
+
+async function loadWeights() {
+  const box = document.getElementById('weights-container');
+  try {
+    const res = await fetch('/api/weights');
+    const d = await res.json();
+    const renderChart = (title, items, colorGrad) => {
+      if (!items || !items.length) return `<div class="race-card"><h3>${title}</h3><p style="color:var(--muted);margin-top:10px;">尚未訓練模型</p></div>`;
+      const mx = Math.max(...items.map(x => x.weight));
+      const rows = items.map((x, i) => `
+        <div class="weight-row">
+          <div class="weight-name" title="${x.name}">${i+1}. ${x.name}</div>
+          <div class="weight-bar-bg"><div class="weight-bar-fill" style="width:${(x.weight/mx)*100}%; background:${i<3?colorGrad:'rgba(148,163,184,0.45)'}"></div></div>
+          <div class="weight-pct" style="color:${i<3?'#fff':'#94a3b8'}">${(x.weight*100).toFixed(2)}%</div>
+        </div>
+      `).join('');
+      return `<div class="race-card"><h3 style="margin-bottom:16px;font-size:16px;">${title}</h3>${rows}</div>`;
+    };
+    box.innerHTML =
+      renderChart(`🇭🇰 香港 HKJC ${d.hk.length} 維度三模型特徵權重`, d.hk, 'linear-gradient(90deg,#059669,#34d399)') +
+      renderChart(`🇯🇵 日本 JRA ${d.jp.length} 維度三模型特徵權重`, d.jp, 'linear-gradient(90deg,#e11d48,#fb7185)');
+  } catch (e) {
+    box.innerHTML = `<div class="empty-state">載入權重失敗：${e}</div>`;
+  }
+}
+
+function runHKDayBacktest() {
+  const dt = document.getElementById('bt-hk-date').value.replace(/-/g, '/');
+  runTaskStream('backtest_ai.py', [dt, 'AUTO'], 'bt-console');
+}
+
+function runTaskStream(script, args, targetId) {
+  stopRunningTask();
+  const box = document.getElementById(targetId);
+  box.textContent = `🚀 啟動 ${script} ...\n` + '─'.repeat(70) + '\n';
+  const q = new URLSearchParams({ script, args: JSON.stringify(args) });
+  activeStream = new EventSource('/api/run_stream?' + q.toString());
+  activeStream.onmessage = (ev) => {
+    if (ev.data === '__DONE__') {
+      box.textContent += '\n✨ 任務執行完畢！\n';
+      activeStream.close();
+      activeStream = null;
+      loadStatus();
+      return;
+    }
+    box.textContent += JSON.parse(ev.data) + '\n';
+    box.scrollTop = box.scrollHeight;
+  };
+  activeStream.onerror = () => {
+    if (activeStream) { activeStream.close(); activeStream = null; }
+  };
+}
+
+async function stopRunningTask() {
+  if (activeStream) { activeStream.close(); activeStream = null; }
+  try { await fetch('/api/stop', { method: 'POST' }); } catch (e) {}
+}
+
+function initSmartDates() {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const fmtISO = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const fmtMD = (d) => `${String(d.getMonth() + 1).padStart(2, '0')}/${String(d.getDate()).padStart(2, '0')}`;
+  const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+  const todayIso = fmtISO(today);
+
+  // 1. 香港賽馬 (HKJC): 預設為今天(若為週三/週日)，否則自動選最近一個新賽馬日(週三或週日)
+  const hkSpecial = {
+    '2026-12-09': { ico: '🌟', lbl: '騎師賽', gold: false },
+    '2026-12-13': { ico: '🏆', lbl: '浪琴國際賽', gold: true }
+  };
+  const hkUpcoming = [];
+  for (let i = 0; i <= 14 && hkUpcoming.length < 3; i++) {
+    const d = addDays(today, i);
+    const wd = d.getDay();
+    if (wd === 0 || wd === 3) hkUpcoming.push(d);
+  }
+  const hkDefault = hkUpcoming[0] || today;
+  document.getElementById('hk-date').value = fmtISO(hkDefault);
+
+  const hkChipsEl = document.getElementById('hk-date-chips');
+  if (hkChipsEl) {
+    const chips = [];
+    if (fmtISO(hkDefault) !== todayIso) {
+      chips.push(`<span class="chip" onclick="setDate('hk-date','${todayIso}')">📅 今天 ${fmtMD(today)}</span>`);
+    }
+    hkUpcoming.forEach((d) => {
+      const iso = fmtISO(d);
+      const sp = hkSpecial[iso];
+      const wdLbl = d.getDay() === 3 ? '谷草夜賽' : '沙田日賽';
+      const ico = sp ? sp.ico : (iso === todayIso ? '🔥' : '🏇');
+      const lbl = sp ? sp.lbl : (iso === todayIso ? `今日${wdLbl}` : wdLbl);
+      const cls = sp && sp.gold ? 'chip gold' : 'chip';
+      chips.push(`<span class="${cls}" onclick="setDate('hk-date','${iso}')">${ico} ${fmtMD(d)} ${lbl}</span>`);
+    });
+    hkChipsEl.innerHTML = chips.join('');
+  }
+
+  // 2. 日本重賞 (JRA): 若今天為週六/週日則選今天，否則自動選最近一個週日重賞日
+  const jpSpecial = {
+    '2026-12-13': { ico: '🌸', lbl: '阪神JF G1', gold: true },
+    '2026-12-20': { ico: '⚡', lbl: '朝日盃 G1', gold: true },
+    '2026-12-27': { ico: '👑', lbl: '有馬紀念 G1', gold: true },
+    '2026-12-28': { ico: '🌟', lbl: '希望錦標 G1', gold: true }
+  };
+  const jpUpcoming = [];
+  if (today.getDay() === 6) jpUpcoming.push(today);
+  for (let i = 0; i <= 24 && jpUpcoming.length < 3; i++) {
+    const d = addDays(today, i);
+    if (d.getDay() === 0) jpUpcoming.push(d);
+  }
+  const jpDefault = jpUpcoming[0] || today;
+  document.getElementById('jp-date').value = fmtISO(jpDefault);
+
+  const jpChipsEl = document.getElementById('jp-date-chips');
+  if (jpChipsEl) {
+    jpChipsEl.innerHTML = jpUpcoming.map((d) => {
+      const iso = fmtISO(d);
+      const sp = jpSpecial[iso];
+      const ico = sp ? sp.ico : (d.getDay() === 6 ? '🐎' : '🏆');
+      const lbl = sp ? sp.lbl : (d.getDay() === 6 ? '週六重賞' : '週日重賞');
+      const cls = sp && sp.gold ? 'chip gold' : 'chip';
+      return `<span class="${cls}" onclick="setJpPreset('${iso}')">${ico} ${fmtMD(d)} ${lbl}</span>`;
+    }).join('');
+  }
+
+  // 3. 香港單日回測: 自動預設為最近一個已完賽的香港賽馬日 (昨天或之前的週三/週日)
+  let btDefault = addDays(today, -1);
+  for (let i = 1; i <= 7; i++) {
+    const d = addDays(today, -i);
+    if (d.getDay() === 0 || d.getDay() === 3) {
+      btDefault = d;
+      break;
+    }
+  }
+  document.getElementById('bt-hk-date').value = fmtISO(btDefault);
+}
+
+initSmartDates();
+loadStatus();
+</script>
+</body>
+</html>
