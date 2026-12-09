@@ -58,22 +58,25 @@ st.markdown(
     height: 0 !important;
   }
 
-  html, body, [data-testid="stAppViewContainer"] {
+  html, body, [data-testid="stAppViewContainer"], [data-testid="stMain"], .main {
     background-color: var(--ios-bg) !important;
     color: var(--ios-label) !important;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang TC", "Helvetica Neue", sans-serif !important;
     -webkit-font-smoothing: antialiased;
+    overflow-x: hidden !important;
+    max-width: 100vw !important;
   }
 
   .block-container {
     padding-top: 0.6rem !important;
     padding-bottom: 3rem !important;
     max-width: 820px !important;
+    overflow-x: hidden !important;
   }
   @media (max-width: 768px) {
     .block-container {
-      padding-left: 1rem !important;
-      padding-right: 1rem !important;
+      padding-left: 0.85rem !important;
+      padding-right: 0.85rem !important;
       padding-top: 0.45rem !important;
     }
   }
@@ -148,43 +151,39 @@ st.markdown(
     display: none !important;
   }
 
-  /* iOS 橫向膠囊選單 (Radio) */
+  /* iOS 原生膠囊 (st.pills / st.segmented_control) 樣式 */
+  [data-testid="stButtonGroup"] {
+    width: 100% !important;
+    max-width: 100% !important;
+  }
+  [data-testid="stButtonGroup"] button {
+    border-radius: 999px !important;
+    padding: 5px 12px !important;
+    min-height: 34px !important;
+    font-size: 0.82rem !important;
+    font-weight: 600 !important;
+    white-space: nowrap !important;
+    border: none !important;
+  }
+  button[kind="pills"], button[kind="segmented_control"] {
+    background: var(--ios-card) !important;
+    color: var(--ios-label-2) !important;
+  }
+  button[kind="pillsActive"], button[kind="segmented_controlActive"] {
+    background: var(--ios-blue) !important;
+    color: #FFFFFF !important;
+  }
+
+  /* 舊版 Streamlit Radio 備援防擁擠樣式 */
   div[role="radiogroup"] {
     display: flex !important;
     flex-direction: row !important;
-    flex-wrap: nowrap !important;
-    overflow-x: auto !important;
-    gap: 7px !important;
-    padding: 2px 0 6px !important;
-    -webkit-overflow-scrolling: touch;
-    scrollbar-width: none;
+    flex-wrap: wrap !important;
+    gap: 6px !important;
+    max-width: 100% !important;
   }
-  div[role="radiogroup"]::-webkit-scrollbar { display: none; }
-  div[role="radiogroup"] > label {
-    background: var(--ios-card) !important;
-    border: none !important;
-    border-radius: 999px !important;
-    padding: 7px 14px !important;
-    margin: 0 !important;
-    flex: 0 0 auto !important;
-    cursor: pointer !important;
-    transition: background 0.15s ease !important;
-  }
-  div[role="radiogroup"] > label > div:first-child {
-    display: none !important;
-  }
-  div[role="radiogroup"] > label p {
-    font-size: 0.82rem !important;
-    font-weight: 600 !important;
-    color: var(--ios-label-2) !important;
+  div[role="radiogroup"] label {
     white-space: nowrap !important;
-    margin: 0 !important;
-  }
-  div[role="radiogroup"] > label:has(input:checked) {
-    background: var(--ios-blue) !important;
-  }
-  div[role="radiogroup"] > label:has(input:checked) p {
-    color: #FFFFFF !important;
   }
 
   /* iOS Primary & Secondary Buttons */
@@ -655,6 +654,16 @@ def _set_date_state(key: str, val: date):
     st.session_state[key] = val
 
 
+def _ios_pills(label: str, options: list, default_val: str, key: str) -> str:
+    """使用原生 st.pills 呈現無圓點、自動整齊換行的 iOS 膠囊選單（相容舊版 Streamlit）"""
+    if st.session_state.get(key) not in options:
+        st.session_state[key] = default_val
+    if hasattr(st, "pills"):
+        val = st.pills(label, options, selection_mode="single", label_visibility="collapsed", key=key)
+        return val if val in options else default_val
+    return st.selectbox(label, options, label_visibility="collapsed", key=key)
+
+
 def _fmt_odds(val) -> str:
     if val is None:
         return "--"
@@ -1071,13 +1080,8 @@ with tab_hk:
         hk_date_obj = st.date_input("賽事日期", key="hk_date_pick", label_visibility="collapsed")
         hk_date_str = hk_date_obj.strftime("%Y/%m/%d")
     with c_mode:
-        hk_mode_lbl = st.radio(
-            "策略模式",
-            ["AI主導 15%", "純AI 0%", "市場平衡 35%"],
-            horizontal=True,
-            label_visibility="collapsed",
-            key="hk_mode_radio",
-        )
+        hk_mode_opts = ["AI主導 15%", "純AI 0%", "市場平衡 35%"]
+        hk_mode_lbl = _ios_pills("策略模式", hk_mode_opts, "AI主導 15%", "hk_mode_pill")
         hk_mw_pct = {"AI主導 15%": 15, "純AI 0%": 0, "市場平衡 35%": 35}[hk_mode_lbl]
 
     with st.expander("進階選項", expanded=False):
@@ -1104,7 +1108,7 @@ with tab_hk:
                 if res.get("ok") and res.get("races"):
                     unrun_idx = next((i for i, r in enumerate(res["races"]) if not r.get("live_result")), 0)
                     r0 = res["races"][unrun_idx]
-                    ico = " ★" if r0.get("is_g1") else ""
+                    ico = "★" if r0.get("is_g1") else ""
                     st.session_state["hk_race_pill"] = f"R{r0['race_no']}{ico}"
             except Exception as e:
                 st.session_state["hk_result"] = {"ok": False, "error": f"系統執行錯誤：{e}", "races": []}
@@ -1153,24 +1157,14 @@ with tab_hk:
             pill_labels = []
             pill_map = {}
             for r in races:
-                ico = " ★" if r.get("is_g1") else ""
-                if r.get("live_result"):
-                    ico += " ✓"
+                ico = "★" if r.get("is_g1") else ""
                 lbl = f"R{r['race_no']}{ico}"
                 pill_labels.append(lbl)
                 pill_map[lbl] = r
             pill_labels.append("全部")
 
             st.markdown("<div class='ios-sec-hdr'>選擇場次</div>", unsafe_allow_html=True)
-            if st.session_state.get("hk_race_pill") not in pill_labels:
-                st.session_state["hk_race_pill"] = pill_labels[0]
-            picked_pill = st.radio(
-                "選擇場次",
-                pill_labels,
-                horizontal=True,
-                label_visibility="collapsed",
-                key="hk_race_pill",
-            )
+            picked_pill = _ios_pills("選擇場次", pill_labels, pill_labels[0], "hk_race_pill")
 
             if picked_pill == "全部":
                 for rc in races:
@@ -1206,13 +1200,8 @@ with tab_jp:
         jp_date_obj = st.date_input("JRA 賽事日期", key="jp_date_pick", label_visibility="collapsed")
         jp_date_str = jp_date_obj.strftime("%Y/%m/%d")
     with j2:
-        jp_mode_lbl = st.radio(
-            "JRA策略模式",
-            ["AI主導 15%", "純AI 0%", "市場平衡 35%"],
-            horizontal=True,
-            label_visibility="collapsed",
-            key="jp_mode_radio",
-        )
+        jp_mode_opts = ["AI主導 15%", "純AI 0%", "市場平衡 35%"]
+        jp_mode_lbl = _ios_pills("JRA策略模式", jp_mode_opts, "AI主導 15%", "jp_mode_pill")
         jp_mw_pct = {"AI主導 15%": 15, "純AI 0%": 0, "市場平衡 35%": 35}[jp_mode_lbl]
 
     with st.expander("進階選項（Race ID / 騎練）", expanded=False):
