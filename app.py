@@ -28,6 +28,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import numpy as np
 import pandas as pd
 import requests
+from bs4 import BeautifulSoup
 
 from racing_engine import (
     FEATURE_COLS,
@@ -55,6 +56,8 @@ from jra_engine import (
     JRA_FEATURE_COLS,
     JRA_DB_PATH,
     JRA_BUNDLE_PATH,
+    JRA_INTL_RATING_PRIORS,
+    JRA_ELITE_TRAINERS,
     create_jra_session,
     load_jra_bundle,
     load_or_build_jra_snapshot,
@@ -81,6 +84,9 @@ _MEM_CACHE = {
     "jp_bundle": None, "jp_bundle_mtime": 0.0,
     "jp_snap": None, "jp_snap_mtime": 0.0,
     "hk_cards": {},  # date_str -> (ts, venue, all_cards)
+    "horse_details": {},  # (mode, horse_id, name) -> (ts, data)
+    "hk_df": None, "hk_df_mtime": 0.0,
+    "jp_df": None, "jp_df_mtime": 0.0,
 }
 
 
@@ -474,16 +480,46 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
             pla_ev = round(pp * mkt_p, 2) if mkt_p is not None else None
             kelly_pct = compute_kelly_stake(wp, mkt_w, fraction=0.25, max_stake=0.04, min_ev=1.06)
             eff_r = int(round(float(X_race.iloc[idx]['有效評分'])))
-            star = "*" if (r['local_rating'] is None and r['intl_rating'] is not None) else ""
+            is_overseas = bool((r.get('local_rating') is None and r.get('intl_rating') is not None) or (hid and not hid.upper().startswith('HK_')))
+            star = "*" if is_overseas else ""
             claim = f"(-{int(r['jockey_claim'])})" if r.get('jockey_claim', 0) > 0 else ""
+
+            dist_b = int(round(float(meta['distance']) / 200.0) * 200)
+            hsv_r, hsv_3 = (snapshot.get('hsv') or {}).get((hid, meta['venue_surface']), (0.0, 0.0))
+            hd_r, hd_3 = (snapshot.get('hd') or {}).get((hid, dist_b), (0.0, 0.0))
+            hg_r, hg_3 = (snapshot.get('hg') or {}).get((hid, meta.get('going_bucket', 'GOOD')), (0.0, 0.0))
 
             r_list.append({
                 "horse_no": h_no,
+                "horse_id": hid,
                 "name": r['horse_name'],
                 "jockey": r['jockey'] + claim,
+                "trainer": r.get('trainer', ''),
                 "draw": r['draw'],
                 "weight": float(r['weight']),
+                "body_weight": r.get('body_weight'),
+                "gear": r.get('gear', ''),
+                "form6": r.get('form6', ''),
+                "best_time": r.get('best_time', ''),
+                "rest_days": r.get('rest_days'),
+                "local_rating": r.get('local_rating'),
+                "intl_rating": r.get('intl_rating'),
+                "is_overseas": is_overseas,
                 "rating": f"{eff_r}{star}",
+                "career": {
+                    "runs": int(mem['runs']) if mem else 0,
+                    "wins": int(mem['wins']) if mem else 0,
+                    "top3": int(mem['top3']) if mem else 0,
+                    "ema_sz": round(float(mem['ema_sz']), 2) if mem else None,
+                    "best5_sz": round(float(mem['best5_sz']), 2) if mem else None,
+                    "ema_kick": round(float(mem['ema_kick']), 2) if mem else None,
+                    "last_jockey": mem.get('last_jockey', '') if mem else '',
+                },
+                "suitability": {
+                    "track_runs": int(hsv_r), "track_top3": int(hsv_3),
+                    "dist_runs": int(hd_r), "dist_top3": int(hd_3),
+                    "going_runs": int(hg_r), "going_top3": int(hg_3),
+                },
                 "pred_ep": pred_ep,
                 "jockey_upgrade": round(j_up, 3),
                 "strong_jockey_up": bool(j_up >= 0.045),
@@ -662,13 +698,35 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
 
             disp_name = r['horse_name_zh'] if r.get('horse_name_zh') else r['horse_name_jp']
             name_by_no[r['horse_no']] = disp_name
+            jp_intl = r.get('intl_rating')
+            if jp_intl is None:
+                for k_name, k_val in JRA_INTL_RATING_PRIORS.items():
+                    if k_name and (k_name in str(r.get('horse_name_jp', '')) or k_name in str(r.get('horse_name_zh', ''))):
+                        jp_intl = k_val
+                        break
+            is_jp_overseas = bool((len(hid) >= 6 and hid[4:6] == '19') or (jp_intl is not None and not mem))
             r_list.append({
                 "waku": r['waku'],
                 "horse_no": r['horse_no'],
+                "horse_id": hid,
                 "name": disp_name,
+                "name_jp": r.get('horse_name_jp', ''),
+                "name_zh": r.get('horse_name_zh', ''),
                 "jockey": r['jockey_zh'],
+                "trainer": r.get('trainer', ''),
                 "sex_age": f"{r['sex']}{int(r['age'])}",
                 "weight": float(r['weight']),
+                "body_weight": r.get('body_weight'),
+                "intl_rating": jp_intl,
+                "is_overseas": is_jp_overseas,
+                "past5": p5[:5],
+                "career": {
+                    "runs": int(mem['runs']) if mem else 0,
+                    "wins": int(mem['wins']) if mem else 0,
+                    "top3": int(mem['top3']) if mem else 0,
+                    "ema_sz": round(float(mem['ema_sz']), 2) if mem and 'ema_sz' in mem else None,
+                    "ema_agari": round(float(mem['ema_agari']), 2) if mem and 'ema_agari' in mem else None,
+                },
                 "pred_ep": pred_ep,
                 "strong_jockey_up": False,
                 "agari_z": float(X_race.iloc[idx]['近仗末腳3F_EMA']),
@@ -745,6 +803,272 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
     return {"ok": True, "races": races_out}
 
 
+def _get_cached_hk_df():
+    if not os.path.exists(CLEAN_DB_PATH):
+        return None
+    mt = os.path.getmtime(CLEAN_DB_PATH)
+    if _MEM_CACHE["hk_df"] is None or mt != _MEM_CACHE["hk_df_mtime"]:
+        cols = ['日期', '場次', '名次', '馬場/跑道/賽道', '途程', '場地狀況', '賽事班次', '檔位',
+                '評分', '騎師', '頭馬距離', '獨贏賠率', '實際負磅', '沿途走位', '完成時間', '排位體重', '配備', '馬匹編號']
+        _MEM_CACHE["hk_df"] = pd.read_csv(CLEAN_DB_PATH, usecols=lambda c: c in cols, low_memory=False)
+        _MEM_CACHE["hk_df_mtime"] = mt
+    return _MEM_CACHE["hk_df"]
+
+
+def _get_cached_jp_df():
+    if not os.path.exists(JRA_DB_PATH):
+        return None
+    mt = os.path.getmtime(JRA_DB_PATH)
+    if _MEM_CACHE["jp_df"] is None or mt != _MEM_CACHE["jp_df_mtime"]:
+        _MEM_CACHE["jp_df"] = pd.read_csv(JRA_DB_PATH, dtype={'horse_id': str, 'race_id': str}, low_memory=False)
+        _MEM_CACHE["jp_df_mtime"] = mt
+    return _MEM_CACHE["jp_df"]
+
+
+def _scrape_hkjc_horse_profile(horse_id, is_overseas=False):
+    """即時抓取香港馬會 Horse.aspx 或 OtherHorse.aspx（海外遠征馬完整血統與各國往績！）"""
+    profile = {}
+    overseas_runs = []
+    official_url = ""
+    if not horse_id:
+        return profile, overseas_runs, official_url
+
+    sess = create_http_session(4)
+    urls = (
+        [
+            f"https://racing.hkjc.com/racing/information/Chinese/Horse/OtherHorse.aspx?HorseId={horse_id}",
+            f"https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId={horse_id}",
+        ]
+        if is_overseas
+        else [
+            f"https://racing.hkjc.com/racing/information/Chinese/Horse/Horse.aspx?HorseId={horse_id}",
+            f"https://racing.hkjc.com/racing/information/Chinese/Horse/OtherHorse.aspx?HorseId={horse_id}",
+        ]
+    )
+
+    wanted_keys = (
+        '出生地', '馬齡', '毛色', '性別', '進口類別', '父系', '母系', '外祖父',
+        '練馬師', '馬主', '總獎金', '冠-亞-季-總出賽次數', '國際評分', '現時評分', '代表國家', '國家', '地區',
+    )
+
+    for u in urls:
+        try:
+            r = sess.get(u, timeout=7)
+            if r.status_code != 200 or ('父系' not in r.text and '練馬師' not in r.text and '出生地' not in r.text):
+                continue
+            official_url = u
+            soup = BeautifulSoup(r.text, 'lxml')
+
+            # 1. 擷取基本血統與海外資料 key-value 表格
+            for tr in soup.find_all('tr'):
+                tds = [re.sub(r'\s+', ' ', td.get_text()).strip() for td in tr.find_all(['td', 'th'])]
+                if len(tds) >= 3 and tds[1] == ':':
+                    k, v = tds[0], tds[2]
+                    if any(wk in k for wk in wanted_keys) and v and v not in ('--', '-'):
+                        profile[k] = v
+                elif len(tds) >= 2:
+                    for j in range(0, len(tds) - 1, 2):
+                        k = tds[j].rstrip(':：').strip()
+                        v = tds[j + 1].lstrip(':：').strip()
+                        if any(wk in k for wk in wanted_keys) and v and v not in ('--', '-') and len(v) < 60:
+                            profile.setdefault(k, v)
+
+            # 2. 若為 OtherHorse.aspx（海外馬）或頁內含海外往績表格，解析海外賽事戰績
+            for tbl in soup.find_all('table'):
+                hdr_txt = re.sub(r'\s+', ' ', tbl.get_text())
+                if ('日期' in hdr_txt and '途程' in hdr_txt) and ('名次' in hdr_txt or '賽事' in hdr_txt):
+                    if any(nt for nt in tbl.find_all('table') if '日期' in nt.get_text()):
+                        continue
+                    rows = tbl.find_all('tr')
+                    col_map = {}
+                    start_i = 0
+                    for ri, tr in enumerate(rows):
+                        cells = [re.sub(r'\s+', '', c.get_text()) for c in tr.find_all(['td', 'th'])]
+                        if any('日期' in c for c in cells) and any('途程' in c or '名次' in c for c in cells):
+                            for ci, c in enumerate(cells):
+                                col_map[c] = ci
+                            start_i = ri + 1
+                            break
+                    if not col_map:
+                        continue
+
+                    def _pick(cl, *keys):
+                        for k in keys:
+                            for ck, ci in col_map.items():
+                                if k in ck and ci < len(cl):
+                                    return cl[ci]
+                        return ""
+
+                    for tr in rows[start_i:]:
+                        cl = [re.sub(r'\s+', ' ', c.get_text()).strip() for c in tr.find_all(['td', 'th'])]
+                        if len(cl) < 5:
+                            continue
+                        dt_s = _pick(cl, '日期')
+                        if not re.search(r'\d{2,4}[/-]\d{1,2}[/-]\d{1,2}', dt_s):
+                            continue
+                        overseas_runs.append({
+                            "date": dt_s,
+                            "venue": _pick(cl, '馬場', '國家', '跑道', '地區') or "海外",
+                            "race_name": _pick(cl, '賽事名稱', '賽事', '班次', '級別') or _pick(cl, '場次'),
+                            "dist": _pick(cl, '途程'),
+                            "going": _pick(cl, '場地狀況', '場地'),
+                            "pos": _pick(cl, '名次'),
+                            "jockey": _pick(cl, '騎師'),
+                            "weight": _pick(cl, '負磅', '實際負磅'),
+                            "odds": _pick(cl, '賠率', '獨贏'),
+                            "margin": _pick(cl, '頭馬距離', '勝負距離', '完成時間'),
+                        })
+                        if len(overseas_runs) >= 12:
+                            break
+                    if overseas_runs:
+                        break
+            if profile or overseas_runs:
+                break
+        except Exception:
+            continue
+
+    return profile, overseas_runs, official_url
+
+
+def _scrape_yahoo_jp_horse_profile(horse_id):
+    """低壓抓取 Yahoo Sportsnavi 競馬馬匹血統與生涯通算檔案（支援日本本地馬與海外遠征馬）"""
+    profile = {}
+    extra_runs = []
+    if not horse_id or not re.match(r'^\d{8,12}$', str(horse_id)):
+        return profile, extra_runs
+    url = f"https://sports.yahoo.co.jp/keiba/directory/horse/{horse_id}/"
+    try:
+        sess = create_jra_session(2)
+        r = sess.get(url, timeout=7)
+        if r.status_code != 200:
+            return profile, extra_runs
+        soup = BeautifulSoup(r.text, 'lxml')
+        key_map = {
+            '父': '父系 (Sire)', '母': '母系 (Dam)', '母父': '外祖父 (BMS)',
+            '生年月日': '出生日期', '調教師': '練馬師', '馬主': '馬主',
+            '生産者': '生產牧場', '産地': '產地 / 國家', '通算成績': '生涯戰績',
+            '獲得賞金': '總獎金', '主な勝鞍': '代表勝仗',
+        }
+        for dl in soup.find_all('dl'):
+            dts = dl.find_all('dt')
+            dds = dl.find_all('dd')
+            for dt_el, dd_el in zip(dts, dds):
+                k = re.sub(r'\s+', '', dt_el.get_text())
+                v = re.sub(r'\s+', ' ', dd_el.get_text()).strip()
+                if k in key_map and v:
+                    profile[key_map[k]] = v
+        for tr in soup.find_all('tr'):
+            th = tr.find('th')
+            td = tr.find('td')
+            if th and td:
+                k = re.sub(r'\s+', '', th.get_text())
+                v = re.sub(r'\s+', ' ', td.get_text()).strip()
+                if k in key_map and v and key_map[k] not in profile:
+                    profile[key_map[k]] = v
+    except Exception:
+        pass
+    return profile, extra_runs
+
+
+def api_get_horse_detail(mode, horse_id, name="", is_overseas=False):
+    cache_key = (mode, str(horse_id), str(name))
+    now_ts = time.time()
+    cached = _MEM_CACHE["horse_details"].get(cache_key)
+    if cached and (now_ts - cached[0] < 1800):
+        return cached[1]
+
+    result = {
+        "ok": True,
+        "mode": mode,
+        "horse_id": horse_id,
+        "name": name,
+        "is_overseas": bool(is_overseas),
+        "profile": {},
+        "recent_runs": [],
+        "overseas_runs": [],
+        "official_links": [],
+        "note": "",
+    }
+
+    if mode == "hk":
+        df = _get_cached_hk_df()
+        if df is not None and horse_id:
+            sub = df[df['馬匹編號'].astype(str) == str(horse_id)].copy()
+            if not sub.empty:
+                sub['_dt'] = pd.to_datetime(sub['日期'], errors='coerce')
+                sub = sub.sort_values(by=['_dt', '場次'], ascending=[False, False]).head(10)
+                for _, row in sub.iterrows():
+                    result["recent_runs"].append({
+                        "date": str(row.get('日期', '')),
+                        "venue": str(row.get('馬場/跑道/賽道', '')),
+                        "race_name": f"第{row.get('場次', '')}場 · {row.get('賽事班次', '')}",
+                        "dist": f"{row.get('途程', '')}m",
+                        "going": str(row.get('場地狀況', '')),
+                        "pos": str(row.get('名次', '')),
+                        "draw": str(row.get('檔位', '')),
+                        "jockey": str(row.get('騎師', '')),
+                        "weight": str(row.get('實際負磅', '')),
+                        "odds": str(row.get('獨贏賠率', '')),
+                        "margin": f"{row.get('頭馬距離', '')} ({row.get('完成時間', '')})",
+                    })
+
+        prof, ov_runs, off_url = _scrape_hkjc_horse_profile(horse_id, is_overseas=(is_overseas or not result["recent_runs"]))
+        result["profile"] = prof
+        if is_overseas or not result["recent_runs"]:
+            result["overseas_runs"] = ov_runs
+        if off_url:
+            result["official_links"].append({"label": "香港馬會官方馬匹檔案 ↗", "url": off_url})
+        elif horse_id:
+            page = "OtherHorse.aspx" if is_overseas else "Horse.aspx"
+            result["official_links"].append({
+                "label": "香港馬會官方馬匹檔案 ↗",
+                "url": f"https://racing.hkjc.com/racing/information/Chinese/Horse/{page}?HorseId={horse_id}",
+            })
+        if is_overseas and not result["recent_runs"] and not result["overseas_runs"]:
+            result["note"] = "此馬為海外遠征馬，尚未在香港本地出賽；AI 依據其國際評分、海外練騎實力與同場對手強度進行精準校準。"
+
+    elif mode == "jp":
+        df = _get_cached_jp_df()
+        if df is not None:
+            sub = pd.DataFrame()
+            if horse_id:
+                sub = df[df['horse_id'].astype(str) == str(horse_id)].copy()
+            if sub.empty and name:
+                sub = df[df['馬名'].astype(str) == str(name)].copy()
+            if not sub.empty:
+                sub['_dt'] = pd.to_datetime(sub['日期'], errors='coerce')
+                sub = sub.sort_values(by='_dt', ascending=False).head(10)
+                for _, row in sub.iterrows():
+                    result["recent_runs"].append({
+                        "date": str(row.get('日期', '')),
+                        "venue": f"{row.get('競馬場', '')}{row.get('芝ダ', '')}",
+                        "race_name": f"{row.get('賽事名稱', '')} ({row.get('級別', '')})",
+                        "dist": f"{row.get('距離', '')}m",
+                        "going": str(row.get('馬場狀態', '')),
+                        "pos": str(row.get('着順', '')),
+                        "draw": f"{row.get('枠番', '')}枠",
+                        "jockey": str(row.get('騎手', '')),
+                        "weight": f"{row.get('斤量', '')}kg",
+                        "odds": f"{row.get('単勝', '')} ({row.get('人気', '')}人氣)",
+                        "margin": f"3F {row.get('上り3F', '')} · {row.get('タイム', '')}",
+                    })
+
+        prof, _ = _scrape_yahoo_jp_horse_profile(horse_id)
+        for k_name, k_val in JRA_INTL_RATING_PRIORS.items():
+            if k_name and k_name in str(name):
+                prof.setdefault("國際官方評分 (IFHA)", f"{k_val} 分（世界一級賽頂級評分）")
+                break
+        result["profile"] = prof
+        if horse_id and re.match(r'^\d{8,12}$', str(horse_id)):
+            result["official_links"].append({"label": "Yahoo 競馬檔案 ↗", "url": f"https://sports.yahoo.co.jp/keiba/directory/horse/{horse_id}/"})
+            result["official_links"].append({"label": "netkeiba 馬匹檔案 ↗", "url": f"https://db.netkeiba.com/horse/{horse_id}/"})
+        if is_overseas:
+            result["note"] = "此馬為海外遠征強馬，AI 已自動導入國際評分 (IFHA/HKJC) 與歐美頂尖練騎戰力校準，避免因缺乏日本本地出賽紀錄而被低估。"
+
+    _MEM_CACHE["horse_details"][cache_key] = (now_ts, result)
+    return result
+
+
 class AppRequestHandler(BaseHTTPRequestHandler):
     def log_message(self, format, *args):
         pass
@@ -795,6 +1119,17 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/weights":
             self._send_json(api_get_weights())
+            return
+
+        if path == "/api/horse_detail":
+            mode = (qs.get("mode") or ["hk"])[0]
+            hid = (qs.get("horse_id") or [""])[0]
+            hname = (qs.get("name") or [""])[0]
+            is_ov = (qs.get("is_overseas") or ["0"])[0] == "1"
+            try:
+                self._send_json(api_get_horse_detail(mode, hid, name=hname, is_overseas=is_ov))
+            except Exception as e:
+                self._send_json({"ok": False, "error": str(e), "profile": {}, "recent_runs": [], "overseas_runs": []})
             return
 
         if path == "/api/predict/hk":

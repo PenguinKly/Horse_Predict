@@ -13,6 +13,7 @@ os.chdir(BASE_DIR)
 
 from app import (
     _detect_hk_venue,
+    api_get_horse_detail,
     api_get_status,
     api_get_weights,
     api_predict_hk,
@@ -531,6 +532,36 @@ st.markdown(
     color: var(--ios-label-3);
     padding: 16px 8px 4px;
   }
+  .ios-kv-list {
+    background: #141416;
+    border-radius: 12px;
+    overflow: hidden;
+    margin: 8px 0 10px;
+  }
+  .ios-kv-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 12px;
+    font-size: 0.80rem;
+    border-top: 0.5px solid var(--ios-sep);
+  }
+  .ios-kv-row:first-child { border-top: none; }
+  .ios-kv-k { color: var(--ios-label-2); flex-shrink: 0; }
+  .ios-kv-v { color: var(--ios-label); font-weight: 600; text-align: right; }
+  .ios-ext-btn {
+    display: inline-block;
+    padding: 6px 12px;
+    border-radius: 999px;
+    background: rgba(10, 132, 255, 0.18);
+    color: #409CFF !important;
+    font-size: 0.76rem;
+    font-weight: 600;
+    text-decoration: none;
+    margin-right: 6px;
+    margin-top: 6px;
+  }
 </style>
 """,
     unsafe_allow_html=True,
@@ -704,6 +735,10 @@ def _render_runner_row(r: dict, max_prob: float, is_jp: bool = False) -> str:
         pill_cls, pill_txt = "", f"合理 {fair_od}倍"
 
     tags = []
+    if r.get("is_overseas"):
+        tags.append("<span class='ios-pill p-orange'>🌍海外</span>")
+    if r.get("intl_rating"):
+        tags.append(f"<span class='ios-pill p-cyan'>國際分 {int(r['intl_rating'])}</span>")
     if r.get("smart_money"):
         tags.append("<span class='ios-pill p-orange'>⚡落飛</span>")
     if r.get("strong_jockey_up"):
@@ -862,6 +897,139 @@ def _render_race_card(rc: dict, is_jp: bool = False):
                 row["負磅"] = r.get("weight")
             rows.append(row)
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+
+    _render_horse_detail_expander(rc, runners, is_jp=is_jp)
+
+
+def _render_horse_detail_expander(rc: dict, runners: list, is_jp: bool = False):
+    if not runners:
+        return
+    mode = "jp" if is_jp else "hk"
+    race_key = f"{mode}_{rc.get('date','')}_{rc.get('race_no', 0)}"
+    with st.expander("🔍 馬匹深度檔案（血統、適性與海外往績）", expanded=False):
+        opts = []
+        opt_map = {}
+        for r in runners:
+            ov_tag = " 🌍海外" if r.get("is_overseas") else ""
+            lbl = f"#{r.get('rank')} ({r.get('horse_no')}) {r.get('name')}{ov_tag} · {r.get('win_prob',0)*100:.1f}%"
+            opts.append(lbl)
+            opt_map[lbl] = r
+
+        picked_lbl = st.selectbox(
+            "選擇馬匹",
+            opts,
+            key=f"hdet_sel_{race_key}",
+            label_visibility="collapsed",
+        )
+        r = opt_map[picked_lbl]
+        car = r.get("career") or {}
+        suit = r.get("suitability") or {}
+
+        bw_txt = f"{int(r['body_weight'])}磅" if r.get("body_weight") else "--"
+        rest_txt = f"{int(r['rest_days'])}天" if r.get("rest_days") is not None else "--"
+
+        kv_items = [
+            ("騎師 / 練馬師", f"{r.get('jockey','--')} / {r.get('trainer') or '--'}"),
+            (
+                "枠番 / 性齢 / 負磅" if is_jp else "檔位 / 實磅 / 體重",
+                f"{r.get('waku','-')}枠 · {r.get('sex_age','--')} · {r.get('weight','--')}kg"
+                if is_jp
+                else f"{r.get('draw','-')}檔 · {int(round(r.get('weight',0)))}磅 · {bw_txt}",
+            ),
+        ]
+        if r.get("intl_rating"):
+            kv_items.append(("🌐 國際評分", f"{int(r['intl_rating'])} 分"))
+        if not is_jp:
+            kv_items.append(("配備 / 近6績", f"{r.get('gear') or '無'} / {r.get('form6') or '--'}"))
+            kv_items.append(("休賽天數 / 最佳時間", f"{rest_txt} / {r.get('best_time') or '--'}"))
+            kv_items.append((
+                "同場 / 同程 / 同濕入位",
+                f"場 {suit.get('track_top3',0)}/{suit.get('track_runs',0)} · 程 {suit.get('dist_top3',0)}/{suit.get('dist_runs',0)} · 濕 {suit.get('going_top3',0)}/{suit.get('going_runs',0)}",
+            ))
+        else:
+            if r.get("name_jp") and r.get("name_jp") != r.get("name"):
+                kv_items.append(("日文原名", r["name_jp"]))
+            kv_items.append(("近仗末腳 3F", f"{r.get('agari_z', 0):+.2f}"))
+        kv_items.append((
+            "資料庫紀錄",
+            f"{car.get('runs',0)} 戰 {car.get('wins',0)} 冠 {car.get('top3',0)} 入位"
+            if car.get("runs")
+            else ("海外遠征馬（點擊下方載入海外往績）" if r.get("is_overseas") else "初出或新馬"),
+        ))
+
+        kv_html = "".join(
+            f"<div class='ios-kv-row'><span class='ios-kv-k'>{_esc(k)}</span><span class='ios-kv-v'>{_esc(v)}</span></div>"
+            for k, v in kv_items
+        )
+        st.markdown(f"<div class='ios-kv-list'>{kv_html}</div>", unsafe_allow_html=True)
+
+        cache_dict = st.session_state.setdefault("horse_detail_cache", {})
+        c_key = f"{mode}:{r.get('horse_id') or r.get('name')}"
+        if st.button("🌐 載入官方血統與海外／近期往績", key=f"btn_hdet_{race_key}_{r.get('horse_no')}", use_container_width=True):
+            with st.spinner("正在同步馬會 / JRA 官方檔案與海外往績..."):
+                cache_dict[c_key] = api_get_horse_detail(
+                    mode,
+                    r.get("horse_id") or "",
+                    name=(r.get("name_jp") or r.get("name") or "") if is_jp else (r.get("name") or ""),
+                    is_overseas=bool(r.get("is_overseas")),
+                )
+
+        det = cache_dict.get(c_key)
+        if det:
+            if det.get("note"):
+                st.markdown(f"<div class='ios-notice ios-notice-warn'>🌐 {_esc(det['note'])}</div>", unsafe_allow_html=True)
+
+            prof = det.get("profile") or {}
+            if prof:
+                p_html = "".join(
+                    f"<div class='ios-kv-row'><span class='ios-kv-k'>{_esc(k)}</span><span class='ios-kv-v'>{_esc(v)}</span></div>"
+                    for k, v in prof.items()
+                )
+                st.markdown(f"<div class='ios-sec-hdr'>官方血統與背景</div><div class='ios-kv-list'>{p_html}</div>", unsafe_allow_html=True)
+
+            def _show_runs_df(runs_list, title_txt):
+                if not runs_list:
+                    return
+                st.markdown(f"<div class='ios-sec-hdr'>{title_txt}</div>", unsafe_allow_html=True)
+                df_r = pd.DataFrame([
+                    {
+                        "日期": x.get("date", ""),
+                        "場地": x.get("venue", ""),
+                        "賽事": x.get("race_name", ""),
+                        "途程": x.get("dist", ""),
+                        "名次": x.get("pos", ""),
+                        "騎師": x.get("jockey", ""),
+                        "賠率": x.get("odds", ""),
+                    }
+                    for x in runs_list
+                ])
+                st.dataframe(df_r, hide_index=True, use_container_width=True)
+
+            _show_runs_df(det.get("overseas_runs"), "🌍 海外遠征大賽官方往績")
+            _show_runs_df(det.get("recent_runs"), "🏆 日本重賞戰績" if is_jp else "🇭🇰 香港近 10 仗戰績")
+
+            if is_jp and not det.get("recent_runs") and r.get("past5"):
+                p5_rows = [
+                    {
+                        "date": p.get("date", ""),
+                        "venue": p.get("venue", "JRA/海外"),
+                        "race_name": p.get("race_name", ""),
+                        "dist": f"{p.get('dist')}m" if p.get("dist") else "",
+                        "pos": str(p.get("pos", "")),
+                        "jockey": p.get("jockey", ""),
+                        "odds": f"{p.get('odds')}倍" if p.get("odds") else "",
+                    }
+                    for p in r["past5"]
+                ]
+                _show_runs_df(p5_rows, "🏇 近 5 仗即時馬柱")
+
+            links = det.get("official_links") or []
+            if links:
+                l_html = "".join(
+                    f"<a class='ios-ext-btn' href='{_esc(l['url'])}' target='_blank' rel='noopener'>{_esc(l['label'])}</a>"
+                    for l in links
+                )
+                st.markdown(f"<div style='margin-top:4px;'>{l_html}</div>", unsafe_allow_html=True)
 
 
 # ===== iOS Large Title Navigation Header =====

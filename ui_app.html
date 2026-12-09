@@ -246,6 +246,83 @@
   .badge-going-fast { background: rgba(245,158,11,0.16); color: #fcd34d; border: 1px solid rgba(245,158,11,0.32); }
   .badge-going-good { background: rgba(16,185,129,0.15); color: #6ee7b7; border: 1px solid rgba(16,185,129,0.28); }
   .badge-going-yield { background: rgba(56,189,248,0.16); color: #7dd3fc; border: 1px solid rgba(56,189,248,0.35); }
+  .podium-card { cursor: pointer; transition: transform 0.14s ease, border-color 0.14s ease; }
+  .podium-card:hover { transform: translateY(-2px); border-color: rgba(96,165,250,0.65); }
+  .horse-link-btn {
+    display: inline-flex; align-items: center; gap: 5px;
+    color: #f8fafc; font-weight: 700; cursor: pointer;
+    border-bottom: 1px dashed rgba(148,163,184,0.35); padding-bottom: 1px;
+  }
+  .horse-link-btn:hover { color: #60a5fa; border-bottom-color: #60a5fa; }
+  .ov-pill {
+    display: inline-block; padding: 1px 6px; border-radius: 6px; font-size: 10px; font-weight: 800;
+    background: rgba(245,158,11,0.18); color: #fcd34d; border: 1px solid rgba(245,158,11,0.38); margin-left: 4px;
+  }
+
+  /* ===== Horse Detail Modal (馬匹深度檔案視窗) ===== */
+  .hmodal-backdrop {
+    display: none; position: fixed; inset: 0; z-index: 9999;
+    background: rgba(5, 8, 16, 0.76); backdrop-filter: blur(8px);
+    align-items: center; justify-content: center; padding: 20px;
+  }
+  .hmodal-backdrop.open { display: flex; }
+  .hmodal-box {
+    width: 100%; max-width: 920px; max-height: 88vh; overflow-y: auto;
+    background: #111726; border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 18px; box-shadow: 0 24px 64px rgba(0,0,0,0.65);
+    padding: 22px 24px 26px; color: #f1f5f9;
+  }
+  .hmodal-box::-webkit-scrollbar { width: 7px; }
+  .hmodal-box::-webkit-scrollbar-thumb { background: #2c3854; border-radius: 4px; }
+  .hmodal-hdr {
+    display: flex; justify-content: space-between; align-items: flex-start; gap: 12px;
+    padding-bottom: 14px; border-bottom: 1px solid rgba(255,255,255,0.08); margin-bottom: 16px;
+  }
+  .hmodal-close {
+    background: rgba(255,255,255,0.08); color: #cbd5e1; border: none; border-radius: 10px;
+    width: 34px; height: 34px; font-size: 16px; cursor: pointer; flex-shrink: 0;
+  }
+  .hmodal-close:hover { background: rgba(239,68,68,0.25); color: #fff; }
+  .hmodal-kpi-grid {
+    display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; margin-bottom: 16px;
+  }
+  .hmodal-kpi {
+    background: #182035; border: 1px solid rgba(255,255,255,0.07); border-radius: 11px;
+    padding: 10px 12px; text-align: center;
+  }
+  .hmodal-kpi-lbl { font-size: 11px; color: #94a3b8; margin-bottom: 3px; }
+  .hmodal-kpi-val { font-size: 17px; font-weight: 800; color: #f8fafc; }
+  .hmodal-sec {
+    background: #161d30; border: 1px solid rgba(255,255,255,0.07); border-radius: 13px;
+    padding: 14px 16px; margin-bottom: 14px;
+  }
+  .hmodal-sec-title {
+    font-size: 13px; font-weight: 800; color: #e2e8f0; margin-bottom: 10px;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .hmodal-kv-grid {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 14px;
+  }
+  .hmodal-kv { font-size: 12.5px; padding: 4px 0; border-bottom: 1px dashed rgba(255,255,255,0.06); }
+  .hmodal-kv span { color: #94a3b8; margin-right: 6px; }
+  .hmodal-kv strong { color: #f1f5f9; }
+  .hmodal-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .hmodal-tbl th {
+    text-align: left; color: #94a3b8; font-weight: 700; padding: 7px 8px;
+    border-bottom: 1px solid rgba(255,255,255,0.1); white-space: nowrap;
+  }
+  .hmodal-tbl td {
+    padding: 7px 8px; border-bottom: 1px solid rgba(255,255,255,0.05); color: #e2e8f0;
+  }
+  .hmodal-pos-1 { color: #fbbf24 !important; font-weight: 900; }
+  .hmodal-pos-2 { color: #60a5fa !important; font-weight: 800; }
+  .hmodal-pos-3 { color: #34d399 !important; font-weight: 800; }
+  .hmodal-ext-link {
+    display: inline-flex; align-items: center; gap: 4px; padding: 5px 11px; border-radius: 8px;
+    background: rgba(59,130,246,0.16); color: #93c5fd; font-size: 12px; font-weight: 700;
+    text-decoration: none; border: 1px solid rgba(59,130,246,0.3);
+  }
+  .hmodal-ext-link:hover { background: rgba(59,130,246,0.28); color: #fff; }
 
   /* ===== Top 3 Podium ===== */
   .podium-grid {
@@ -672,12 +749,185 @@
   </div>
   <div class="toast-msg" id="toast-msg"></div>
 
+  <!-- 馬匹深度檔案視窗（含海外馬血統、國際評分與歷戰往績） -->
+  <div class="hmodal-backdrop" id="horse-detail-modal" onclick="if(event.target===this) closeHorseModal()">
+    <div class="hmodal-box" id="horse-detail-content"></div>
+  </div>
+
 <script>
 let hkAllRaces = [];
 let hkSelectedIdx = 0;
 let activeStream = null;
 let autoRefreshTimer = null;
 let autoRefreshCountdown = 60;
+window._runnerReg = {};
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeHorseModal();
+});
+
+function closeHorseModal() {
+  const m = document.getElementById('horse-detail-modal');
+  if (m) m.classList.remove('open');
+}
+
+async function openHorseModal(regKey) {
+  const entry = window._runnerReg[regKey];
+  if (!entry) return;
+  const { r, race, mode } = entry;
+  const isJP = mode === 'jp';
+  const modal = document.getElementById('horse-detail-modal');
+  const box = document.getElementById('horse-detail-content');
+
+  const ovBadge = r.is_overseas ? `<span class="ov-pill" style="font-size:11px;padding:2px 8px;">🌍 海外遠征馬</span>` : '';
+  const intlBadge = r.intl_rating ? `<span class="badge badge-g1">🌐 國際評分 ${r.intl_rating}</span>` : '';
+  const subName = isJP && r.name_jp && r.name_jp !== r.name ? `<span style="font-size:13px;color:#94a3b8;font-weight:500;margin-left:8px;">(${r.name_jp})</span>` : '';
+
+  const car = r.career || {};
+  const suit = r.suitability || {};
+  const basicKVs = [
+    ['騎師', r.jockey || '--'],
+    ['練馬師', r.trainer || '--'],
+    isJP ? ['枠番 / 性齢', `${r.waku}枠 / ${r.sex_age || '--'}`] : ['檔位 / 實磅', `${r.draw} 檔 / ${r.weight.toFixed(0)} 磅`],
+    isJP ? ['負磅', `${r.weight.toFixed(1)} kg`] : ['排位體重', r.body_weight ? `${r.body_weight} 磅` : '--'],
+    isJP ? ['馬體重', r.body_weight ? `${r.body_weight} kg` : '--'] : ['配備 / 近6績', `${r.gear || '無'} / ${r.form6 || '--'}`],
+    isJP ? ['近仗末腳3F', `${(r.agari_z >= 0 ? '+' : '')}${(r.agari_z || 0).toFixed(2)}`] : ['休賽天數 / 最佳時間', `${r.rest_days != null ? r.rest_days + '天' : '--'} / ${r.best_time || '--'}`],
+    ['資料庫紀錄', car.runs ? `${car.runs} 戰 ${car.wins} 冠 ${car.top3} 入位` : (r.is_overseas ? '海外遠征（見下方海外往績）' : '初出或新馬')],
+    ['速勢指數 EMA', car.ema_sz != null ? `${car.ema_sz >= 0 ? '+' : ''}${car.ema_sz}` : '--'],
+    isJP ? ['預期早段走位', `約第 ${(r.pred_ep || 0).toFixed(1)} 位`] : ['同場/同程/同濕入位', `場 ${suit.track_top3||0}/${suit.track_runs||0} · 程 ${suit.dist_top3||0}/${suit.dist_runs||0} · 濕 ${suit.going_top3||0}/${suit.going_runs||0}`],
+  ];
+
+  const kvHTML = basicKVs.map(([k, v]) => `<div class="hmodal-kv"><span>${k}</span><strong>${v}</strong></div>`).join('');
+
+  box.innerHTML = `
+    <div class="hmodal-hdr">
+      <div>
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <span class="num-badge ${isJP ? 'waku-' + r.waku : ''}" style="width:32px;height:32px;font-size:15px;">${r.horse_no}</span>
+          <span style="font-size:21px;font-weight:900;">${r.name}${subName}</span>
+          ${ovBadge}
+          ${intlBadge}
+          <span class="badge">${race.title}</span>
+        </div>
+        <div style="font-size:12px;color:#94a3b8;margin-top:6px;">${race.surface_label} · ${race.distance}m · ${race.going || ''} · ${race.class_label}</div>
+      </div>
+      <button class="hmodal-close" onclick="closeHorseModal()" title="關閉 (ESC)">✕</button>
+    </div>
+
+    <div class="hmodal-kpi-grid">
+      <div class="hmodal-kpi"><div class="hmodal-kpi-lbl">AI 排名</div><div class="hmodal-kpi-val" style="color:#34d399">#${r.rank}</div></div>
+      <div class="hmodal-kpi"><div class="hmodal-kpi-lbl">${race.benter_active ? '融合勝率' : 'AI 勝率'}</div><div class="hmodal-kpi-val">${(r.win_prob*100).toFixed(1)}%</div></div>
+      <div class="hmodal-kpi"><div class="hmodal-kpi-lbl">Harville 入位率</div><div class="hmodal-kpi-val">${(r.place_prob*100).toFixed(1)}%</div></div>
+      <div class="hmodal-kpi"><div class="hmodal-kpi-lbl">合理 / 即時賠率</div><div class="hmodal-kpi-val" style="color:#fbbf24">${r.fair_odds.toFixed(1)} / ${r.live_odds ? r.live_odds.toFixed(1) : '--'}</div></div>
+      <div class="hmodal-kpi"><div class="hmodal-kpi-lbl">期望值 EV</div><div class="hmodal-kpi-val" style="color:${(r.ev||0)>=1.06?'#34d399':'#cbd5e1'}">${r.ev != null ? r.ev.toFixed(2) : '--'}</div></div>
+    </div>
+
+    <div class="hmodal-sec">
+      <div class="hmodal-sec-title">📋 今仗排位與 AI 數據檔案</div>
+      <div class="hmodal-kv-grid">${kvHTML}</div>
+    </div>
+
+    <div class="hmodal-sec" id="hmodal-live-profile">
+      <div class="hmodal-sec-title">🌍 血統、官方背景與海外／歷史戰績 <span style="font-size:11px;color:#60a5fa;font-weight:600;">⏳ 正在同步官方馬匹檔案...</span></div>
+      <div style="font-size:12.5px;color:#94a3b8;padding:6px 0;">正在擷取馬會 / JRA 血統檔案與近仗海外大賽往績，請稍候...</div>
+    </div>
+
+    <div class="hmodal-sec">
+      <div class="hmodal-sec-title">🧠 AI 決策歸因拆解 (Exact TreeSHAP)</div>
+      ${renderShapPanel(r)}
+    </div>
+  `;
+  modal.classList.add('open');
+
+  // 非同步載入血統、海外馬 OtherHorse.aspx / Yahoo 競馬與歷史戰績表
+  try {
+    const q = new URLSearchParams({
+      mode,
+      horse_id: r.horse_id || '',
+      name: isJP ? (r.name_jp || r.name || '') : (r.name || ''),
+      is_overseas: r.is_overseas ? '1' : '0',
+    });
+    const res = await fetch('/api/horse_detail?' + q.toString());
+    const d = await res.json();
+    const profEl = document.getElementById('hmodal-live-profile');
+    if (!profEl) return;
+
+    const profEntries = Object.entries(d.profile || {});
+    const profHTML = profEntries.length
+      ? `<div class="hmodal-kv-grid" style="margin-bottom:12px;">${profEntries.map(([k, v]) => `<div class="hmodal-kv"><span>${k}</span><strong>${v}</strong></div>`).join('')}</div>`
+      : '';
+
+    const linksHTML = (d.official_links || []).map(l =>
+      `<a class="hmodal-ext-link" href="${l.url}" target="_blank" rel="noopener">${l.label}</a>`
+    ).join(' ');
+
+    const noteHTML = d.note ? `<div style="background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.3);border-radius:9px;padding:8px 12px;font-size:12px;color:#fde68a;margin-bottom:10px;">🌐 ${d.note}</div>` : '';
+
+    const buildRunTable = (runs, titleTxt) => {
+      if (!runs || !runs.length) return '';
+      const trs = runs.map(x => {
+        const pStr = String(x.pos || '--').trim();
+        const pCls = pStr === '1' || pStr === '01' ? 'hmodal-pos-1' : (pStr === '2' || pStr === '02' ? 'hmodal-pos-2' : (pStr === '3' || pStr === '03' ? 'hmodal-pos-3' : ''));
+        return `
+          <tr>
+            <td style="white-space:nowrap;">${x.date || '--'}</td>
+            <td>${x.venue || '--'}</td>
+            <td>${x.race_name || '--'}</td>
+            <td style="white-space:nowrap;">${x.dist || '--'}</td>
+            <td>${x.going || '--'}</td>
+            <td class="${pCls}" style="text-align:center;">${pStr}</td>
+            <td>${x.jockey || '--'}</td>
+            <td style="white-space:nowrap;">${x.odds || '--'}</td>
+            <td style="color:#94a3b8;">${x.margin || '--'}</td>
+          </tr>
+        `;
+      }).join('');
+      return `
+        <div style="font-size:12px;font-weight:800;color:#93c5fd;margin:10px 0 6px;">${titleTxt}</div>
+        <div style="overflow-x:auto;">
+          <table class="hmodal-tbl">
+            <thead><tr><th>日期</th><th>馬場/國家</th><th>賽事/班次</th><th>途程</th><th>場地</th><th style="text-align:center;">名次</th><th>騎師</th><th>賠率</th><th>勝負/時間</th></tr></thead>
+            <tbody>${trs}</tbody>
+          </table>
+        </div>
+      `;
+    };
+
+    // 若 JP 有 live past5 且資料庫無重賞紀錄，也轉成表格顯示
+    let jpPast5HTML = '';
+    if (isJP && (!d.recent_runs || !d.recent_runs.length) && r.past5 && r.past5.length) {
+      const p5Mapped = r.past5.map(p => ({
+        date: p.date || '--',
+        venue: p.venue || 'JRA/海外',
+        race_name: p.race_name || '--',
+        dist: p.dist ? `${p.dist}m` : '--',
+        going: p.going || '--',
+        pos: p.pos != null ? String(p.pos) : '--',
+        jockey: p.jockey || '--',
+        odds: p.odds != null ? `${p.odds}倍` : '--',
+        margin: p.agari != null ? `3F ${p.agari}` : '--',
+      }));
+      jpPast5HTML = buildRunTable(p5Mapped, '🏇 近 5 仗即時馬柱戰績');
+    }
+
+    const ovTbl = buildRunTable(d.overseas_runs, '🌍 海外遠征大賽官方往績（馬會 OtherHorse 即時擷取）');
+    const locTbl = buildRunTable(d.recent_runs, isJP ? '🏆 日本 JRA 重賞歷史戰績' : '🇭🇰 香港近期出賽戰績（最近 10 仗）');
+    const emptyMsg = (!profHTML && !ovTbl && !locTbl && !jpPast5HTML)
+      ? '<div style="font-size:12.5px;color:#94a3b8;">暫無額外官方往績紀錄，可點擊右上角官方連結查看完整網頁檔案。</div>'
+      : '';
+
+    profEl.innerHTML = `
+      <div class="hmodal-sec-title">
+        <span>🌍 血統、官方背景與海外／歷史戰績</span>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">${linksHTML}</div>
+      </div>
+      ${noteHTML}${profHTML}${ovTbl}${locTbl}${jpPast5HTML}${emptyMsg}
+    `;
+  } catch (e) {
+    const profEl = document.getElementById('hmodal-live-profile');
+    if (profEl) profEl.innerHTML = `<div class="hmodal-sec-title">🌍 血統與往績</div><div style="font-size:12px;color:#fb7185;">載入官方檔案失敗：${e}</div>`;
+  }
+}
 
 function setDate(id, val) { document.getElementById(id).value = val; }
 function setJpPreset(val) {
@@ -964,15 +1214,18 @@ function renderRaceCard(race, mode) {
     `;
   }
 
-  const podiumHTML = top3.map((r, i) => `
-    <div class="podium-card p${i+1}">
+  const podiumHTML = top3.map((r, i) => {
+    const rkKey = `${mode}-${race.race_no}-${r.horse_no}`;
+    window._runnerReg[rkKey] = { r, race, mode };
+    return `
+    <div class="podium-card p${i+1}" onclick="openHorseModal('${rkKey}')" title="點擊查看完整馬匹檔案與海外往績">
       <div class="podium-top">
         <span class="podium-rank">${i===0?'🥇 AI 本命首選':(i===1?'🥈 實力次選':'🥉 爭勝三選')}</span>
         ${renderTag(r)}
       </div>
       <div class="podium-name">
         <span class="num-badge ${isJP ? 'waku-' + r.waku : ''}">${r.horse_no}</span>
-        <span>${r.name}</span>
+        <span>${r.name}</span>${r.is_overseas ? '<span class="ov-pill">🌍海外</span>' : ''}
       </div>
       <div class="podium-meta">${r.jockey} · ${isJP ? (r.sex_age + ' · ' + r.weight + 'kg') : ('檔位 ' + r.draw + ' · ' + r.weight + '磅 · 評分 ' + r.rating)}</div>
       <div class="podium-nums">
@@ -982,22 +1235,27 @@ function renderRaceCard(race, mode) {
         </div>
       </div>
     </div>
-  `).join('');
+  `;
+  }).join('');
 
   const rowsHTML = list.map((r, idx) => {
     const pct = Math.min(100, (r.win_prob / maxProb) * 100);
     const drawerId = `shap-${mode}-${race.race_no}-${r.horse_no}-${idx}`;
+    const rkKey = `${mode}-${race.race_no}-${r.horse_no}`;
+    window._runnerReg[rkKey] = { r, race, mode };
     const oddsCell = r.live_odds
       ? `<span style="font-weight:700; color:#fbbf24">${r.live_odds.toFixed(1)}倍</span>` +
         (r.live_pla_odds ? `<span class="sub-small">位 ${r.live_pla_odds.toFixed(1)}倍${r.place_ev ? ' (EV '+r.place_ev.toFixed(2)+')' : ''}</span>` : '')
       : '--';
-    const safeTitle = (race.title || '').replace(/'/g, '');
-    const safeName = (r.name || '').replace(/'/g, '');
     return `
-      <tr class="runner-row" onclick="toggleShap('${drawerId}')" title="點擊展開 AI 決策理由 (TreeSHAP)">
+      <tr class="runner-row" onclick="toggleShap('${drawerId}')" title="點馬名開完整檔案／點本列快速展開 TreeSHAP">
         <td style="font-weight:800; color:${r.rank===1?'#34d399':'#94a3b8'}">#${r.rank}</td>
         <td><span class="num-badge ${isJP ? 'waku-' + r.waku : ''}">${r.horse_no}</span></td>
-        <td style="font-weight:700; font-size:14px;">${r.name} <span style="font-size:10px;color:var(--muted);">▾</span></td>
+        <td style="font-size:14px;">
+          <span class="horse-link-btn" onclick="event.stopPropagation(); openHorseModal('${rkKey}')" title="點擊查看完整馬匹資料、血統與海外往績">
+            ${r.name} <span style="font-size:11px;color:#60a5fa;">📋</span>
+          </span>${r.is_overseas ? '<span class="ov-pill">🌍海外</span>' : ''}
+        </td>
         <td>${r.jockey}</td>
         <td>${isJP ? (r.waku + '枠 / ' + r.sex_age) : (r.draw + ' 檔')}</td>
         <td>${isJP ? (r.weight.toFixed(1) + ' kg') : (r.weight.toFixed(0) + ' 磅')}</td>
