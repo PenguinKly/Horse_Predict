@@ -324,6 +324,35 @@
   }
   .hmodal-ext-link:hover { background: rgba(59,130,246,0.28); color: #fff; }
 
+  /* ===== Betting Recommendation Center (投注推薦中心) ===== */
+  .bet-grid-2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 14px; }
+  .bet-grid-4 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+  .bet-style-card {
+    background: #151c2e; border: 1px solid rgba(255,255,255,0.08); border-radius: 14px;
+    padding: 14px 16px;
+  }
+  .bet-style-card.accent-gold { border-color: rgba(245,158,11,0.38); background: linear-gradient(145deg, rgba(245,158,11,0.09), #151c2e 55%); }
+  .bet-style-card.accent-green { border-color: rgba(16,185,129,0.36); background: linear-gradient(145deg, rgba(16,185,129,0.08), #151c2e 55%); }
+  .bet-style-card.accent-blue { border-color: rgba(59,130,246,0.36); background: linear-gradient(145deg, rgba(59,130,246,0.08), #151c2e 55%); }
+  .bet-style-card.accent-rose { border-color: rgba(244,63,94,0.36); background: linear-gradient(145deg, rgba(244,63,94,0.08), #151c2e 55%); }
+  .bet-card-title { font-size: 14px; font-weight: 800; color: #f8fafc; margin-bottom: 4px; display: flex; align-items: center; justify-content: space-between; }
+  .bet-card-desc { font-size: 11.5px; color: #94a3b8; margin-bottom: 10px; }
+  .bet-item {
+    display: flex; justify-content: space-between; align-items: center; gap: 10px;
+    padding: 7px 10px; border-radius: 9px; background: rgba(255,255,255,0.035);
+    margin-bottom: 6px; font-size: 12.5px;
+  }
+  .bet-item:last-child { margin-bottom: 0; }
+  .bet-pair-code {
+    display: inline-block; padding: 2px 7px; border-radius: 6px; font-weight: 800; font-size: 12px;
+    background: rgba(59,130,246,0.18); color: #93c5fd; margin-right: 6px; font-family: Consolas, monospace;
+  }
+  .bet-metrics { display: flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12px; }
+  .qpl-quad {
+    background: rgba(11,15,25,0.75); border: 1px solid rgba(255,255,255,0.07); border-radius: 11px; padding: 11px 13px;
+  }
+  .qpl-quad-title { font-size: 12.5px; font-weight: 800; margin-bottom: 7px; }
+
   /* ===== Top 3 Podium ===== */
   .podium-grid {
     display: grid;
@@ -599,6 +628,9 @@
     <div class="nav-item" id="nav-jp" onclick="switchView('jp')">
       <span>🇯🇵</span><span>日本重賞 / G1 (JRA)</span>
     </div>
+    <div class="nav-item" id="nav-bets" onclick="switchView('bets')">
+      <span>🎯</span><span>多風格投注推薦</span>
+    </div>
 
     <div class="nav-group-label" style="margin-top:10px;">分析與模型</div>
     <div class="nav-item" id="nav-weights" onclick="switchView('weights')">
@@ -694,6 +726,35 @@
         </div>
       </section>
 
+      <!-- ================= VIEW 2B: BETTING PORTFOLIO CENTER ================= -->
+      <section class="view" id="view-bets">
+        <div class="control-card">
+          <div class="ctrl-group">
+            <span class="chip gold" id="bet-src-hk" onclick="setBetSource('hk')">🇭🇰 香港賽事推薦</span>
+            <span class="chip" id="bet-src-jp" onclick="setBetSource('jp')">🇯🇵 日本重賞推薦</span>
+            <span style="color:var(--border);">|</span>
+            <span class="chip gold" data-bstyle="all" onclick="setBetStyle('all')">📋 全部策略</span>
+            <span class="chip" data-bstyle="balanced" onclick="setBetStyle('balanced')">⚖️ EV×勝率黃金平衡</span>
+            <span class="chip" data-bstyle="qpl" onclick="setBetStyle('qpl')">🎯 位置Q 四大打法</span>
+            <span class="chip" data-bstyle="market" onclick="setBetStyle('market')">🛡️ 市場共識穩健</span>
+            <span class="chip" data-bstyle="high_ev" onclick="setBetStyle('high_ev')">💎 高EV狙擊</span>
+            <span class="chip" data-bstyle="multi" onclick="setBetStyle('multi')">🔥 複式膽拖</span>
+          </div>
+          <div class="ctrl-group">
+            <button class="btn btn-hk" onclick="refreshBetCenterData()">🔄 立即同步最新賽日推薦</button>
+          </div>
+        </div>
+        <div id="bet-highlights-box"></div>
+        <div id="bet-race-pills" class="race-pills"></div>
+        <div id="bet-center-results">
+          <div class="empty-state">
+            <div class="big-ico">🎯</div>
+            <h3>多風格量化投注推薦中心</h3>
+            <p>整合「市場共識穩健」、「EV×勝率黃金平衡」、「高 EV 冷門狙擊」與「位置Q 四大專屬打法」。點擊右上角「立即同步」或先在港／日頁面執行預測！</p>
+          </div>
+        </div>
+      </section>
+
       <!-- ================= VIEW 3: WEIGHTS ================= -->
       <section class="view" id="view-weights">
         <div class="weights-grid" id="weights-container">
@@ -757,6 +818,11 @@
 <script>
 let hkAllRaces = [];
 let hkSelectedIdx = 0;
+let lastHKData = null;
+let lastJPData = null;
+let betSource = 'hk';
+let betStyleFilter = 'all';
+let betRaceIdx = 0;
 let activeStream = null;
 let autoRefreshTimer = null;
 let autoRefreshCountdown = 60;
@@ -966,6 +1032,7 @@ function switchView(v) {
   const titles = {
     hk: ['🇭🇰 香港賽馬實戰預測與 EV 價值分析', '31 維度三模型 · 即時開獎戰報 · 賽道偏差雷達 · 2D 走位沙盤 · 連贏/位置Q EV 掃描'],
     jp: ['🇯🇵 日本中央競馬 (JRA) 重賞 / G1 預測', '29 維度日本三模型 · netkeiba + Yahoo競馬 + 馬會三重備援 · 2D 走位沙盤 · TreeSHAP'],
+    bets: ['🎯 多風格量化投注推薦與位置Q矩陣', '提供市場共識穩健、EV×勝率黃金平衡、高 EV 冷門狙擊、位置Q 四大打法與複式過關'],
     weights: ['📊 港日三模型特徵權重視覺化', '比較香港 31 維度與日本 29 維度決策權重 (XGBRanker + LGBMRanker + XGBClassifier)'],
     backtest: ['🏆 嚴格樣本外無洩漏歷史回測與資金曲線', '採用切分前模型與歷史截斷快照，呈現真實命中率、1/4 凱利資金曲線與最大回撤'],
     admin: ['⚙️ 資料庫管理與模型訓練中心', '一鍵增量更新 HKJC / 低速防封更新 JRA 資料庫與異質三模型尋優重訓']
@@ -973,6 +1040,7 @@ function switchView(v) {
   document.getElementById('topbar-title').textContent = titles[v][0];
   document.getElementById('topbar-sub').textContent = titles[v][1];
 
+  if (v === 'bets') renderBetCenter();
   if (v === 'weights') loadWeights();
   if (v === 'admin' || v === 'backtest') loadStatus();
 }
@@ -1366,6 +1434,7 @@ async function runHKPredict(silent=false) {
       }
     } else {
       hkAllRaces = data.races;
+      lastHKData = data;
       renderHKDashboardBanners(data);
       const firstUnrun = hkAllRaces.findIndex(x => !x.live_result);
       const defIdx = firstUnrun >= 0 ? firstUnrun : 0;
@@ -1417,6 +1486,7 @@ async function runJPPredict() {
     if (!data.ok || !data.races.length) {
       document.getElementById('jp-results').innerHTML = `<div class="empty-state"><div class="big-ico">⚠️</div><h3>${data.error || '該日期尚未公佈 JRA 重賞出馬表'}</h3><p>JRA 通常於每週五上午公佈週六日排位，也可直接貼上 netkeiba 12 碼 race_id。</p></div>`;
     } else {
+      lastJPData = data;
       document.getElementById('jp-results').innerHTML = data.races.map(r => renderRaceCard(r, 'jp')).join('');
     }
   } catch (e) {
@@ -1428,6 +1498,199 @@ async function runJPPredict() {
     btn.disabled = false;
     btn.innerHTML = '🚀 預測日本重賞 / G1';
   }
+}
+
+function setBetSource(src) {
+  betSource = src;
+  betRaceIdx = 0;
+  document.getElementById('bet-src-hk').className = 'chip' + (src === 'hk' ? ' gold' : '');
+  document.getElementById('bet-src-jp').className = 'chip' + (src === 'jp' ? ' gold' : '');
+  renderBetCenter();
+}
+
+function setBetStyle(st) {
+  betStyleFilter = st;
+  document.querySelectorAll('#view-bets [data-bstyle]').forEach(el => {
+    el.className = 'chip' + (el.getAttribute('data-bstyle') === st ? ' gold' : '');
+  });
+  renderBetCenter();
+}
+
+async function refreshBetCenterData() {
+  if (betSource === 'hk') {
+    await runHKPredict(false);
+  } else {
+    await runJPPredict();
+  }
+  renderBetCenter();
+}
+
+function _fmtPairItem(x, badgeColor='#93c5fd') {
+  const oddsTxt = x.odds != null ? `<span style="color:#fbbf24;font-weight:800;">${x.odds.toFixed(1)}倍</span>` : `<span style="color:#94a3b8;">合理 ${x.fair_odds}倍</span>`;
+  const evTxt = x.ev != null ? `<span class="tag-pill ${x.ev >= 1.10 ? 'tag-ev' : (x.ev >= 0.95 ? 'tag-main' : 'tag-sub')}">EV ${x.ev.toFixed(2)}</span>` : '';
+  return `
+    <div class="bet-item">
+      <div><span class="bet-pair-code" style="color:${badgeColor};">${x.pair}</span><strong>${x.label}</strong></div>
+      <div class="bet-metrics"><span style="color:#cbd5e1;">命中 ${x.prob}%</span>${oddsTxt}${evTxt}</div>
+    </div>
+  `;
+}
+
+function _fmtSingleItem(x) {
+  const oddsTxt = x.odds != null ? `<span style="color:#fbbf24;font-weight:800;">${x.odds.toFixed(1)}倍</span>` : `<span style="color:#94a3b8;">合理 ${x.fair_odds}倍</span>`;
+  const evTxt = x.ev != null ? `<span class="tag-pill ${x.ev >= 1.08 ? 'tag-ev' : 'tag-main'}">EV ${x.ev.toFixed(2)}</span>` : '';
+  const kTxt = x.kelly_pct > 0 ? `<span class="tag-pill tag-kelly">💰 ${x.kelly_pct.toFixed(1)}%</span>` : '';
+  return `
+    <div class="bet-item">
+      <div>
+        <span class="bet-pair-code">(${x.horse_no})</span><strong>${x.name}</strong>
+        <span style="font-size:11.5px;color:#94a3b8;margin-left:6px;">${x.reason || ''}</span>
+      </div>
+      <div class="bet-metrics">${oddsTxt}${evTxt}${kTxt}</div>
+    </div>
+  `;
+}
+
+function renderBetCenter() {
+  const data = betSource === 'hk' ? lastHKData : lastJPData;
+  const hiBox = document.getElementById('bet-highlights-box');
+  const pillsBox = document.getElementById('bet-race-pills');
+  const resBox = document.getElementById('bet-center-results');
+
+  if (!data || !data.races || !data.races.length) {
+    hiBox.innerHTML = '';
+    pillsBox.innerHTML = '';
+    resBox.innerHTML = `
+      <div class="empty-state">
+        <div class="big-ico">🎯</div>
+        <h3>尚未載入${betSource === 'hk' ? '香港' : '日本'}賽事預測</h3>
+        <p>點擊上方「🔄 立即同步最新賽日推薦」，自動生成多風格投注組合與位置Q四大打法！</p>
+      </div>`;
+    return;
+  }
+
+  const races = data.races;
+  const bh = data.bet_highlights || {};
+  const qplP = bh.qpl_parlay;
+  const balTop = (bh.balanced_singles || []).slice(0, 3).map(x =>
+    `<div style="font-size:12.5px;margin-top:4px;"><strong style="color:#34d399;">${x.race_lbl} (${x.horse_no})${x.name}</strong> · ${x.bet_type || '平衡重心'} (勝率 ${x.win_prob}%${x.odds ? ' / ' + x.odds + '倍' : ''}${x.ev ? ' · EV ' + x.ev : ''})</div>`
+  ).join('') || '<div style="font-size:12px;color:var(--muted);">暫無符合門檻馬匹</div>';
+
+  const qplTop = (bh.qpl_balanced_top || []).slice(0, 3).map(x =>
+    `<div style="font-size:12.5px;margin-top:4px;"><strong style="color:#fbbf24;">${x.race_lbl} [${x.pair}]</strong> ${x.label} · 入圍 ${x.prob}%${x.odds ? ' / ' + x.odds + '倍' : ''}${x.ev ? ' (EV ' + x.ev + ')' : ''}</div>`
+  ).join('') || '<div style="font-size:12px;color:var(--muted);">暫無位置Q配對</div>';
+
+  hiBox.innerHTML = `
+    <div class="live-banner-grid" style="margin-bottom:14px;">
+      <div class="live-banner-box">
+        <div style="font-size:13px;font-weight:800;color:#fde68a;margin-bottom:4px;">⚖️ 全日最佳「EV × 勝率黃金平衡」單馬 Top 3</div>
+        ${balTop}
+      </div>
+      <div class="live-banner-box parlay">
+        <div style="font-size:13px;font-weight:800;color:#93c5fd;margin-bottom:4px;">🎯 全日精選位置Q ＆ 位置Q 2串1 過關</div>
+        ${qplTop}
+        ${qplP ? `<div style="margin-top:7px;padding-top:6px;border-top:1px dashed rgba(255,255,255,0.1);font-size:12px;color:#34d399;">🔗 <strong>位置Q 2串1：</strong>${qplP.legs}（雙關全中率 ${qplP.joint_prob}%${qplP.est_odds ? ' · 預估 ' + qplP.est_odds + '倍' : ''}）</div>` : ''}
+      </div>
+    </div>
+  `;
+
+  if (betRaceIdx >= races.length) betRaceIdx = 0;
+  let pillsHtml = `<div class="race-pill ${betRaceIdx===-1?'active':''}" onclick="betRaceIdx=-1;renderBetCenter()">全部場次 (${races.length})</div>`;
+  races.forEach((r, idx) => {
+    pillsHtml += `<div class="race-pill ${betRaceIdx===idx?'active':''}" onclick="betRaceIdx=${idx};renderBetCenter()">第 ${r.race_no} 場${r.is_g1 ? ' 🏆' : ''}</div>`;
+  });
+  pillsBox.innerHTML = pillsHtml;
+
+  const targetRaces = betRaceIdx === -1 ? races : [races[betRaceIdx]];
+  const showAll = betStyleFilter === 'all';
+
+  resBox.innerHTML = targetRaces.map(rc => {
+    const rec = rc.recommendations || {};
+    const bal = rec.balanced || {};
+    const mkt = rec.market_consensus || {};
+    const hev = rec.high_ev || {};
+    const qm = rec.qpl_matrix || {};
+    const ml = rec.multi_leg || {};
+
+    const balCard = (showAll || betStyleFilter === 'balanced') ? `
+      <div class="bet-style-card accent-gold">
+        <div class="bet-card-title"><span>⚖️ EV × 勝率黃金平衡推薦（最推薦）</span><span class="badge badge-g1">Sweet Spot</span></div>
+        <div class="bet-card-desc">兼顧高命中率與正期望值：剔除賠率過熱低值大熱，也過濾低命中率超高倍大冷門。</div>
+        ${(bal.singles || []).map(_fmtSingleItem).join('') || '<div style="font-size:12px;color:var(--muted);">本場暫無平衡單馬</div>'}
+        <div style="font-size:11.5px;color:#fcd34d;font-weight:700;margin:8px 0 4px;">平衡連贏 (QIN)</div>
+        ${(bal.qin || []).map(x => _fmtPairItem(x, '#fcd34d')).join('')}
+        <div style="font-size:11.5px;color:#34d399;font-weight:700;margin:8px 0 4px;">平衡位置Q (QPL)</div>
+        ${(bal.qpl || []).map(x => _fmtPairItem(x, '#34d399')).join('')}
+      </div>` : '';
+
+    const mktCard = (showAll || betStyleFilter === 'market') ? `
+      <div class="bet-style-card accent-blue">
+        <div class="bet-card-title"><span>🛡️ 市場共識穩健組合（高命中防守）</span><span class="badge badge-zh">AI × 市場熱門</span></div>
+        <div class="bet-card-desc">AI 實力排名前列且獲市場資金認同的高共識組合，適合穩健收息與過關做膽。</div>
+        ${(mkt.singles || []).map(_fmtSingleItem).join('')}
+        <div style="font-size:11.5px;color:#93c5fd;font-weight:700;margin:8px 0 4px;">高命中連贏 (QIN)</div>
+        ${(mkt.qin || []).map(x => _fmtPairItem(x, '#93c5fd')).join('')}
+        <div style="font-size:11.5px;color:#6ee7b7;font-weight:700;margin:8px 0 4px;">高命中位置Q (QPL)</div>
+        ${(mkt.qpl || []).map(x => _fmtPairItem(x, '#6ee7b7')).join('')}
+      </div>` : '';
+
+    const hevCard = (showAll || betStyleFilter === 'high_ev') ? `
+      <div class="bet-style-card accent-rose">
+        <div class="bet-card-title"><span>💎 高 EV 價值狙擊組合（冷門／低估博值）</span><span class="badge badge-dirt">Value Hunter</span></div>
+        <div class="bet-card-desc">鎖定賠率顯著高於 AI 合理賠率的低估馬與彩池配對（EV ≥ 1.05），長期正期望核心。</div>
+        ${(hev.singles || []).map(_fmtSingleItem).join('') || '<div style="font-size:12px;color:var(--muted);">本場獨贏/位置尚無顯著正 EV（可關注下方連贏/位置Q）</div>'}
+        ${(hev.qin || []).length ? `<div style="font-size:11.5px;color:#fda4af;font-weight:700;margin:8px 0 4px;">高 EV 連贏狙擊 (QIN)</div>` + hev.qin.map(x => _fmtPairItem(x, '#fda4af')).join('') : ''}
+        ${(hev.qpl || []).length ? `<div style="font-size:11.5px;color:#fbbf24;font-weight:700;margin:8px 0 4px;">高 EV 位置Q 狙擊 (QPL)</div>` + hev.qpl.map(x => _fmtPairItem(x, '#fbbf24')).join('') : ''}
+      </div>` : '';
+
+    const qplMatrixCard = (showAll || betStyleFilter === 'qpl') ? `
+      <div class="bet-style-card accent-green" style="grid-column: 1 / -1;">
+        <div class="bet-card-title"><span>🎯 位置Q (QPL) 四大專屬打法矩陣</span><span class="badge badge-turf">任意兩匹入前三即中</span></div>
+        <div class="bet-card-desc">依據不同風險偏好，將本場位置Q 拆解為四種策略：保本鐵膽、黃金平衡、冷配熱刀仔鋸大樹、雙冷門高倍。</div>
+        <div class="bet-grid-4">
+          <div class="qpl-quad">
+            <div class="qpl-quad-title" style="color:#60a5fa;">🔒 1. 保本鐵膽位置Q（最高雙雙入圍率）</div>
+            ${(qm.safe || []).map(x => _fmtPairItem(x, '#60a5fa')).join('') || '<div style="font-size:12px;color:var(--muted);">暫無</div>'}
+          </div>
+          <div class="qpl-quad">
+            <div class="qpl-quad-title" style="color:#34d399;">⚖️ 2. 黃金平衡位置Q（命中率 × 賠率最佳）</div>
+            ${(qm.balanced || []).map(x => _fmtPairItem(x, '#34d399')).join('') || '<div style="font-size:12px;color:var(--muted);">暫無</div>'}
+          </div>
+          <div class="qpl-quad">
+            <div class="qpl-quad-title" style="color:#fbbf24;">💥 3. 刀仔鋸大樹（AI 穩膽 × 中冷伏兵）</div>
+            ${(qm.upset_anchor || []).map(x => _fmtPairItem(x, '#fbbf24')).join('') || '<div style="font-size:12px;color:var(--muted);">本場格局偏熱，無顯著冷配熱組合</div>'}
+          </div>
+          <div class="qpl-quad">
+            <div class="qpl-quad-title" style="color:#fb7185;">🌪️ 4. 雙冷門高倍位置Q（小注博 20~60 倍）</div>
+            ${(qm.double_longshot || []).map(x => _fmtPairItem(x, '#fb7185')).join('') || '<div style="font-size:12px;color:var(--muted);">本場暫無達標雙冷門正值組合</div>'}
+          </div>
+        </div>
+      </div>` : '';
+
+    const multiCard = (showAll || betStyleFilter === 'multi') ? `
+      <div class="bet-style-card">
+        <div class="bet-card-title"><span>🔥 複式膽拖 & 三重彩／四連環結構</span><span class="badge">Multi-Leg</span></div>
+        <div class="bet-card-desc">依本場實力分佈自動生成的單膽／雙膽拖腳與複式覆蓋結構。</div>
+        <div class="bet-item"><span><strong>連贏單膽拖：</strong>${ml.qin_banker || '--'}</span></div>
+        <div class="bet-item"><span><strong>位置Q 單膽拖：</strong>${ml.qpl_banker || '--'}</span></div>
+        <div class="bet-item"><span><strong>三重彩雙膽拖：</strong>${ml.trio_double_banker || '--'}</span></div>
+        <div class="bet-item"><span><strong>四連環複式：</strong>${ml.quartet_box || '--'}</span></div>
+      </div>` : '';
+
+    return `
+      <div class="race-card">
+        <div class="race-header">
+          <div class="race-title">
+            <span>${rc.title}</span>
+            ${rc.is_g1 ? '<span class="badge badge-g1">🏆 G1</span>' : ''}
+            <span class="badge">${rc.surface_label} · ${rc.distance}m · ${rc.going || ''}</span>
+          </div>
+          <div style="font-size:12px;color:#93c5fd;font-weight:700;">${(rc.strategy || {}).verdict || ''}</div>
+        </div>
+        <div class="bet-grid-2">${balCard}${mktCard}${hevCard}${multiCard}${qplMatrixCard}</div>
+      </div>
+    `;
+  }).join('');
 }
 
 async function loadWeights() {

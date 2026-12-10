@@ -47,6 +47,7 @@ from racing_engine import (
     build_race_feature_matrix,
     predict_race_probabilities,
     discounted_harville_quinella_prob,
+    discounted_harville_qpl_prob,
     blend_ai_and_market_probs,
     compute_kelly_stake,
     explain_race_predictions,
@@ -167,6 +168,302 @@ def _build_strategy_summary(sorted_runners, place_gamma=0.81):
     else:
         verdict = "🎲 群雄混戰格局：實力接近易爆冷，建議位置Q或四連環複式互串"
     return {"quinella": quinella, "tierce": tierce, "verdict": verdict, "kelly_pick": kelly_pick}
+
+
+def _build_race_betting_recommendations(sorted_runners, qin_pool=None, qpl_pool=None, place_gamma=0.81):
+    """
+    多風格量化投注組合推薦引擎：
+    1. market_consensus: 符合市場預期的高命中防守組合
+    2. balanced: 高 EV 與高勝率之間的黃金平衡推薦 (Sweet Spot)
+    3. high_ev: 高期望值冷門/低估狙擊組合
+    4. qpl_matrix: 位置Q 四大專屬打法（保本鐵膽 / 平衡性價比 / 冷配熱刀仔鋸大樹 / 雙冷門高倍）
+    5. multi_leg: 複式膽拖、三重彩與四連環結構建議
+    """
+    n = len(sorted_runners)
+    if n < 3:
+        return {}
+    qin_pool = qin_pool or {}
+    qpl_pool = qpl_pool or {}
+    probs = [float(r['win_prob']) for r in sorted_runners]
+
+    def _r_tag(r):
+        return f"({r['horse_no']}) {r['name']}"
+
+    # ---------- A. 單馬評估（市場共識 / 平衡 / 高 EV） ----------
+    has_live_win = any(r.get('live_odds') is not None for r in sorted_runners)
+    win_sorted_mkt = sorted(
+        [r for r in sorted_runners if r.get('live_odds') is not None],
+        key=lambda x: float(x['live_odds'])
+    )
+    mkt_rank_map = {r['horse_no']: idx + 1 for idx, r in enumerate(win_sorted_mkt)}
+
+    # 1) 市場共識單馬：AI 前3 且 市場賠率前3（若無即時賠率則取 AI 前2）
+    mkt_singles = []
+    for r in sorted_runners[:4]:
+        mrk = mkt_rank_map.get(r['horse_no'])
+        if not has_live_win or (mrk is not None and mrk <= 4):
+            score = r['win_prob'] * (1.25 if (mrk is not None and mrk <= 2) else 1.0)
+            mkt_singles.append({
+                "horse_no": r['horse_no'], "name": r['name'], "rank": r['rank'],
+                "mkt_rank": mrk, "win_prob": round(r['win_prob'] * 100.0, 1),
+                "place_prob": round(r['place_prob'] * 100.0, 1),
+                "odds": r.get('live_odds'), "pla_odds": r.get('live_pla_odds'),
+                "fair_odds": r.get('fair_odds'), "ev": r.get('ev'), "place_ev": r.get('place_ev'),
+                "score": score,
+                "reason": f"AI #{r['rank']}" + (f" × 市場第{mrk}熱（共識度極高）" if mrk else "（基本面最強）"),
+            })
+    mkt_singles.sort(key=lambda x: x["score"], reverse=True)
+
+    # 2) EV × 勝率黃金平衡單馬：拒絕低勝率超級大冷門，也拒絕過度偏熱低 EV 馬
+    bal_singles = []
+    for r in sorted_runners[:7]:
+        if r['win_prob'] < 0.08 and r['place_prob'] < 0.28:
+            continue
+        eff_ev = float(r['ev']) if r.get('ev') is not None else 1.0
+        eff_pev = float(r['place_ev']) if r.get('place_ev') is not None else eff_ev
+        best_ev = max(eff_ev, eff_pev)
+        if has_live_win and best_ev < 0.88:
+            continue
+        b_score = (r['win_prob'] ** 0.65) * (max(best_ev, 0.6) ** 1.25)
+        bet_type = "獨贏+位置" if (eff_ev >= 0.98 and r['win_prob'] >= 0.14) else ("位置重心" if eff_pev >= eff_ev else "獨贏博值")
+        bal_singles.append({
+            "horse_no": r['horse_no'], "name": r['name'], "rank": r['rank'],
+            "bet_type": bet_type,
+            "win_prob": round(r['win_prob'] * 100.0, 1),
+            "place_prob": round(r['place_prob'] * 100.0, 1),
+            "odds": r.get('live_odds'), "pla_odds": r.get('live_pla_odds'),
+            "fair_odds": r.get('fair_odds'), "ev": r.get('ev'), "place_ev": r.get('place_ev'),
+            "kelly_pct": r.get('kelly_pct') or 0.0,
+            "b_score": round(b_score, 4),
+            "reason": f"{bet_type} · 勝率 {r['win_prob']*100:.1f}% / 入位 {r['place_prob']*100:.0f}%" + (f" · EV {best_ev:.2f}" if has_live_win else ""),
+        })
+    bal_singles.sort(key=lambda x: x["b_score"], reverse=True)
+
+    # 3) 高 EV 狙擊單馬
+    hev_singles = []
+    for r in sorted_runners[:9]:
+        ev_w = r.get('ev')
+        ev_p = r.get('place_ev')
+        if (ev_w is not None and ev_w >= 1.05) or (ev_p is not None and ev_p >= 1.05):
+            use_p = (ev_p or 0) > (ev_w or 0) and (ev_w or 0) < 1.08
+            hev_singles.append({
+                "horse_no": r['horse_no'], "name": r['name'], "rank": r['rank'],
+                "bet_type": "位置狙擊" if use_p else "獨贏狙擊",
+                "win_prob": round(r['win_prob'] * 100.0, 1),
+                "place_prob": round(r['place_prob'] * 100.0, 1),
+                "odds": r.get('live_odds'), "pla_odds": r.get('live_pla_odds'),
+                "ev": ev_p if use_p else ev_w,
+                "kelly_pct": r.get('kelly_pct') or 0.0,
+                "reason": f"市場低估 · AI #{r['rank']} 合理 {r['fair_odds']}倍 vs 即時 {r.get('live_odds') or '--'}倍",
+            })
+    hev_singles.sort(key=lambda x: float(x.get("ev") or 0.0), reverse=True)
+
+    # ---------- B. 全場連贏 (QIN) & 位置Q (QPL) 完整配對掃描 ----------
+    all_qin = []
+    all_qpl = []
+    max_i = min(n, 8)
+    max_j = min(n, 10)
+    for i in range(max_i):
+        ri = sorted_runners[i]
+        for j in range(i + 1, max_j):
+            rj = sorted_runners[j]
+            hi, hj = int(ri['horse_no']), int(rj['horse_no'])
+            pk = (min(hi, hj), max(hi, hj))
+            lbl = f"({pk[0]}){ri['name'] if hi == pk[0] else rj['name']} + ({pk[1]}){rj['name'] if hj == pk[1] else ri['name']}"
+            pair_s = f"{pk[0]}-{pk[1]}"
+
+            qp = discounted_harville_quinella_prob(probs, i, j, gamma=place_gamma)
+            qpp = discounted_harville_qpl_prob(probs, i, j, gamma=place_gamma)
+            fair_q = round(min(150.0, 1.0 / max(qp, 0.005)), 1)
+            fair_qp = round(min(80.0, 1.0 / max(qpp, 0.01)), 1)
+
+            qo = float(qin_pool[pk]) if pk in qin_pool else None
+            qpo = float(qpl_pool[pk]) if pk in qpl_pool else None
+            qev = round(qp * qo, 2) if qo is not None else None
+            qpev = round(qpp * qpo, 2) if qpo is not None else None
+
+            # 幾何平衡分：命中率^0.65 × EV^1.20（無即時彩池賠率時以命中率排序）
+            q_bal = (qp ** 0.65) * (max(qev if qev is not None else 1.0, 0.55) ** 1.20)
+            qp_bal = (qpp ** 0.65) * (max(qpev if qpev is not None else 1.0, 0.55) ** 1.20)
+
+            mi = mkt_rank_map.get(hi, i + 1)
+            mj = mkt_rank_map.get(hj, j + 1)
+            oi = float(ri.get('live_odds') or ri.get('fair_odds') or 10.0)
+            oj = float(rj.get('live_odds') or rj.get('fair_odds') or 10.0)
+
+            all_qin.append({
+                "pair": pair_s, "label": lbl, "prob": round(qp * 100.0, 1),
+                "odds": qo, "fair_odds": fair_q, "ev": qev, "bal_score": q_bal,
+                "ai_ranks": (i + 1, j + 1), "mkt_ranks": (mi, mj), "odds_pair": (oi, oj),
+            })
+            all_qpl.append({
+                "pair": pair_s, "label": lbl, "prob": round(qpp * 100.0, 1),
+                "odds": qpo, "fair_odds": fair_qp, "ev": qpev, "bal_score": qp_bal,
+                "ai_ranks": (i + 1, j + 1), "mkt_ranks": (mi, mj), "odds_pair": (oi, oj),
+            })
+
+    # 1) 市場共識連贏 & 位置Q（最高命中率且符合市場前4熱）
+    mkt_qin = sorted(
+        [x for x in all_qin if max(x["mkt_ranks"]) <= 5 and max(x["ai_ranks"]) <= 4],
+        key=lambda x: x["prob"], reverse=True
+    )[:2] or sorted(all_qin, key=lambda x: x["prob"], reverse=True)[:2]
+
+    mkt_qpl = sorted(
+        [x for x in all_qpl if max(x["mkt_ranks"]) <= 5 and max(x["ai_ranks"]) <= 4],
+        key=lambda x: x["prob"], reverse=True
+    )[:3] or sorted(all_qpl, key=lambda x: x["prob"], reverse=True)[:3]
+
+    # 2) 黃金平衡連贏 & 位置Q（命中率與 EV 雙贏，排除太低機率或太爛賠率）
+    bal_qin = sorted(
+        [x for x in all_qin if x["prob"] >= 4.5 and (x["ev"] is None or x["ev"] >= 0.85)],
+        key=lambda x: x["bal_score"], reverse=True
+    )[:3] or sorted(all_qin, key=lambda x: x["bal_score"], reverse=True)[:3]
+
+    bal_qpl = sorted(
+        [x for x in all_qpl if x["prob"] >= 14.0 and (x["ev"] is None or x["ev"] >= 0.88)],
+        key=lambda x: x["bal_score"], reverse=True
+    )[:3] or sorted(all_qpl, key=lambda x: x["bal_score"], reverse=True)[:3]
+
+    # 3) 高 EV 連贏 & 位置Q 狙擊
+    hev_qin = sorted(
+        [x for x in all_qin if x["ev"] is not None and x["ev"] >= 1.05 and x["prob"] >= 2.5 and (x["odds"] or 0) <= 120],
+        key=lambda x: x["ev"], reverse=True
+    )[:3]
+    hev_qpl = sorted(
+        [x for x in all_qpl if x["ev"] is not None and x["ev"] >= 1.05 and x["prob"] >= 8.0 and (x["odds"] or 0) <= 60],
+        key=lambda x: x["ev"], reverse=True
+    )[:3]
+
+    # ---------- C. 位置Q 四大專屬打法矩陣 ----------
+    # 1. 保本鐵膽位置Q：最高雙雙入圍機率
+    qpl_safe = sorted(all_qpl, key=lambda x: x["prob"], reverse=True)[:2]
+    # 2. 黃金平衡位置Q：bal_qpl
+    qpl_balanced = bal_qpl[:3]
+    # 3. 刀仔鋸大樹（冷配熱位置Q）：AI 前2穩膽 × 中冷伏兵（AI #4~#8 或 賠率 >= 7倍）
+    qpl_upset_anchor = sorted(
+        [
+            x for x in all_qpl
+            if min(x["ai_ranks"]) <= 2
+            and (max(x["ai_ranks"]) >= 4 or max(x["odds_pair"]) >= 7.5)
+            and x["prob"] >= 9.0
+            and (x["ev"] is None or x["ev"] >= 0.92)
+        ],
+        key=lambda x: (x["ev"] if x["ev"] is not None else 1.0) * (x["prob"] ** 0.45),
+        reverse=True,
+    )[:3]
+    # 4. 雙冷門高倍位置Q：兩匹 AI #3~#8 且皆非大熱門（賠率 >= 6.5倍 或 AI #3以後）互拖
+    qpl_double_longshot = sorted(
+        [
+            x for x in all_qpl
+            if min(x["ai_ranks"]) >= 3
+            and min(x["odds_pair"]) >= 6.0
+            and x["prob"] >= 6.5
+            and (x["ev"] is None or x["ev"] >= 1.00)
+        ],
+        key=lambda x: (x["ev"] if x["ev"] is not None else 1.0) * (x["prob"] ** 0.35),
+        reverse=True,
+    )[:2]
+
+    # ---------- D. 複式膽拖 & 多重彩結構 ----------
+    h1, h2, h3 = sorted_runners[0], sorted_runners[1], sorted_runners[2]
+    h4 = sorted_runners[3] if n >= 4 else None
+    h5 = sorted_runners[4] if n >= 5 else None
+    h6 = sorted_runners[5] if n >= 6 else None
+    legs_4 = [x for x in [h2, h3, h4, h5] if x]
+    legs_box = [x for x in [h1, h2, h3, h4, h5] if x]
+    legs_tri = [x for x in [h3, h4, h5, h6] if x]
+
+    multi_leg = {
+        "qin_banker": f"{_r_tag(h1)} 單膽 ➔ 拖 " + "、".join(_r_tag(x) for x in legs_4[:3]),
+        "qpl_banker": f"{_r_tag(h1)} 位置Q膽 ➔ 拖 " + "、".join(_r_tag(x) for x in legs_4[:4]),
+        "trio_double_banker": f"雙膽 ({h1['horse_no']}) {h1['name']} + ({h2['horse_no']}) {h2['name']} ➔ 拖 " + "、".join(f"({x['horse_no']}){x['name']}" for x in legs_tri[:4]),
+        "quartet_box": "、".join(f"({x['horse_no']}){x['name']}" for x in legs_box) + "（5匹複式四連環／三重彩）",
+    }
+
+    def _strip(lst):
+        return [{k: v for k, v in x.items() if k not in ("bal_score", "ai_ranks", "mkt_ranks", "odds_pair")} for x in lst]
+
+    return {
+        "market_consensus": {
+            "singles": mkt_singles[:2],
+            "qin": _strip(mkt_qin),
+            "qpl": _strip(mkt_qpl),
+        },
+        "balanced": {
+            "singles": bal_singles[:2],
+            "qin": _strip(bal_qin),
+            "qpl": _strip(bal_qpl),
+        },
+        "high_ev": {
+            "singles": hev_singles[:2],
+            "qin": _strip(hev_qin),
+            "qpl": _strip(hev_qpl),
+        },
+        "qpl_matrix": {
+            "safe": _strip(qpl_safe),
+            "balanced": _strip(qpl_balanced),
+            "upset_anchor": _strip(qpl_upset_anchor),
+            "double_longshot": _strip(qpl_double_longshot),
+        },
+        "multi_leg": multi_leg,
+    }
+
+
+def _build_meeting_bet_highlights(races_out):
+    """彙整全日跨場次精華投注榜（每種風格挑出全日最佳 Top 3 + 位置Q 2串1過關）"""
+    unrun = [rc for rc in races_out if not rc.get("live_result")]
+    pool = unrun if unrun else races_out
+    best_balanced_win, best_high_ev, best_qpl_safe, best_qpl_bal, best_qpl_upset = [], [], [], [], []
+
+    for rc in pool:
+        rec = rc.get("recommendations") or {}
+        r_lbl = f"R{rc['race_no']}"
+        for s in (rec.get("balanced") or {}).get("singles") or []:
+            best_balanced_win.append({**s, "race_no": rc["race_no"], "race_lbl": r_lbl, "title": rc["title"]})
+        for s in (rec.get("high_ev") or {}).get("singles") or []:
+            best_high_ev.append({**s, "race_no": rc["race_no"], "race_lbl": r_lbl, "title": rc["title"]})
+        qm = rec.get("qpl_matrix") or {}
+        for x in qm.get("safe") or []:
+            best_qpl_safe.append({**x, "race_no": rc["race_no"], "race_lbl": r_lbl})
+        for x in qm.get("balanced") or []:
+            best_qpl_bal.append({**x, "race_no": rc["race_no"], "race_lbl": r_lbl})
+        for x in qm.get("upset_anchor") or []:
+            best_qpl_upset.append({**x, "race_no": rc["race_no"], "race_lbl": r_lbl})
+
+    best_balanced_win.sort(key=lambda x: x.get("b_score", 0), reverse=True)
+    best_high_ev.sort(key=lambda x: float(x.get("ev") or 0), reverse=True)
+    best_qpl_safe.sort(key=lambda x: x.get("prob", 0), reverse=True)
+    best_qpl_bal.sort(key=lambda x: (x.get("prob", 0) ** 0.65) * (max(float(x.get("ev") or 1.0), 0.6) ** 1.2), reverse=True)
+    best_qpl_upset.sort(key=lambda x: float(x.get("ev") or 1.0) * (x.get("prob", 0) ** 0.4), reverse=True)
+
+    # 位置Q 2串1（挑不同場次的 Top 2 穩健位置Q）
+    qpl_parlay = None
+    picked_races = set()
+    legs = []
+    for x in best_qpl_safe:
+        if x["race_no"] not in picked_races:
+            picked_races.add(x["race_no"])
+            legs.append(x)
+            if len(legs) == 2:
+                break
+    if len(legs) == 2:
+        joint_p = (legs[0]["prob"] / 100.0) * (legs[1]["prob"] / 100.0) * 100.0
+        est_odds = (legs[0]["odds"] * legs[1]["odds"]) if (legs[0].get("odds") and legs[1].get("odds")) else None
+        qpl_parlay = {
+            "legs": f"{legs[0]['race_lbl']} 位置Q [{legs[0]['pair']}] ✕ {legs[1]['race_lbl']} 位置Q [{legs[1]['pair']}]",
+            "detail": f"{legs[0]['label']} ✕ {legs[1]['label']}",
+            "joint_prob": round(joint_p, 1),
+            "est_odds": round(est_odds, 1) if est_odds else None,
+        }
+
+    return {
+        "balanced_singles": best_balanced_win[:4],
+        "high_ev_singles": best_high_ev[:4],
+        "qpl_safe_top": best_qpl_safe[:4],
+        "qpl_balanced_top": best_qpl_bal[:4],
+        "qpl_upset_top": best_qpl_upset[:4],
+        "qpl_parlay": qpl_parlay,
+    }
 
 
 def _build_2d_pace_map(sorted_runners, field_size, is_jp=False):
@@ -546,6 +843,9 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
         exotic_ev = scan_top_exotic_ev_pairs(
             r_list, r_exotic.get("QIN", {}), r_exotic.get("QPL", {}), gamma=place_gamma, top_k=3
         )
+        race_recs = _build_race_betting_recommendations(
+            r_list, qin_pool=r_exotic.get("QIN", {}), qpl_pool=r_exotic.get("QPL", {}), place_gamma=place_gamma
+        )
         pace_map = _build_2d_pace_map(r_list, len(runners), is_jp=False)
         sc_info = _evaluate_race_scorecard(r_list, live_results.get(r_no))
         if sc_info:
@@ -579,11 +879,13 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
             "runners": r_list,
             "pace_map": pace_map,
             "exotic_ev": exotic_ev,
+            "recommendations": race_recs,
             "live_result": sc_info,
             "strategy": _build_strategy_summary(r_list, place_gamma=place_gamma),
         })
 
     parlays = _build_meeting_parlays(races_out)
+    bet_highlights = _build_meeting_bet_highlights(races_out)
     scorecard = {
         "total_races": len(races_out),
         "completed": sc_done,
@@ -597,6 +899,7 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
         "scorecard": scorecard,
         "track_bias": track_bias,
         "parlays": parlays,
+        "bet_highlights": bet_highlights,
         "races": races_out,
     }
 
@@ -777,6 +1080,7 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
             '不良': ('不良 (大爛地)', 'YIELD'),
         }
         jp_going_lbl, jp_going_bkt = jp_going_map.get(raw_going, (f'馬場 {raw_going}', 'GOOD'))
+        jp_recs = _build_race_betting_recommendations(r_list, place_gamma=place_gamma)
         races_out.append({
             "race_no": idx_r,
             "venue": meta['venue'],
@@ -796,11 +1100,12 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
             "runners": r_list,
             "pace_map": pace_map,
             "exotic_ev": {"qin": [], "qpl": []},
+            "recommendations": jp_recs,
             "live_result": sc_info,
             "strategy": _build_strategy_summary(r_list, place_gamma=place_gamma),
         })
 
-    return {"ok": True, "races": races_out}
+    return {"ok": True, "bet_highlights": _build_meeting_bet_highlights(races_out), "races": races_out}
 
 
 def _get_cached_hk_df():

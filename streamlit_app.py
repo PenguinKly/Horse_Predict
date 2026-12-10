@@ -1055,7 +1055,7 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
-tab_hk, tab_jp, tab_bt, tab_stat = st.tabs(["香港", "日本", "回測", "模型"])
+tab_hk, tab_jp, tab_rec, tab_bt, tab_stat = st.tabs(["香港", "日本", "推薦", "回測", "模型"])
 
 # ==================== TAB 1: 香港賽馬 ====================
 with tab_hk:
@@ -1251,6 +1251,194 @@ with tab_jp:
             "<div class='ios-notice'>選擇週末重賞日期後，點擊 <b>開始日本重賞預測</b> 即可同步繁中馬名、海外評分與馬場狀況。</div>",
             unsafe_allow_html=True,
         )
+
+# ==================== TAB 2B: 多風格投注推薦 ====================
+with tab_rec:
+    rec_src = _ios_pills("推薦來源", ["香港推薦", "日本推薦"], "香港推薦", "rec_src_pill")
+    rec_style = _ios_pills(
+        "推薦風格",
+        ["⚖️ 黃金平衡", "🎯 位置Q專區", "🛡️ 市場共識", "💎 高EV狙擊", "🔥 複式膽拖", "全部"],
+        "⚖️ 黃金平衡",
+        "rec_style_pill",
+    )
+
+    is_rec_jp = (rec_src == "日本推薦")
+    rec_data = st.session_state.get("jp_result" if is_rec_jp else "hk_result")
+
+    if not rec_data or not rec_data.get("ok") or not rec_data.get("races"):
+        st.markdown(
+            f"<div class='ios-notice'>尚未載入<b>{'日本' if is_rec_jp else '香港'}</b>賽事資料，點擊下方按鈕即可自動生成多風格推薦與位置Q矩陣。</div>",
+            unsafe_allow_html=True,
+        )
+        if st.button(f"立即同步{'日本' if is_rec_jp else '香港'}投注推薦", type="primary", use_container_width=True, key="btn_rec_sync"):
+            with st.spinner("正在計算多風格投注組合與位置Q矩陣..."):
+                try:
+                    if is_rec_jp:
+                        d_s = st.session_state.get("jp_date_pick", _default_jp_race_date()).strftime("%Y/%m/%d")
+                        r_new = api_predict_jp(d_s, market_weight=0.15)
+                        st.session_state["jp_result"] = r_new
+                        st.session_state["jp_updated_at"] = datetime.now(timezone(timedelta(hours=8))).strftime("%H:%M")
+                    else:
+                        d_s = st.session_state.get("hk_date_pick", _default_hk_race_date()).strftime("%Y/%m/%d")
+                        r_new = api_predict_hk(d_s, market_weight=0.15, apply_bias=True)
+                        st.session_state["hk_result"] = r_new
+                        st.session_state["hk_updated_at"] = datetime.now(timezone(timedelta(hours=8))).strftime("%H:%M")
+                    st.rerun()
+                except Exception as e:
+                    st.error(f"同步失敗：{e}")
+    else:
+        races = rec_data["races"]
+        bh = rec_data.get("bet_highlights") or {}
+
+        # 全日精華卡片（黃金平衡 Top 3 + 位置Q 2串1）
+        bal_top = bh.get("balanced_singles") or []
+        qpl_p = bh.get("qpl_parlay")
+        if bal_top or qpl_p:
+            hi_rows = []
+            for x in bal_top[:3]:
+                od_s = f"{x['odds']}倍" if x.get("odds") else f"合理{x.get('fair_odds','--')}倍"
+                ev_s = f" · EV {x['ev']}" if x.get("ev") is not None else ""
+                hi_rows.append(
+                    f"<div class='ios-kv-row'>"
+                    f"<span class='ios-kv-k'><b>{_esc(x['race_lbl'])} ({x['horse_no']}){_esc(x['name'])}</b></span>"
+                    f"<span class='ios-kv-v c-green'>{x['win_prob']}% · {od_s}{ev_s}</span></div>"
+                )
+            if qpl_p:
+                est_s = f" · 約{qpl_p['est_odds']}倍" if qpl_p.get("est_odds") else ""
+                hi_rows.append(
+                    f"<div class='ios-kv-row'>"
+                    f"<span class='ios-kv-k'>🔗 <b>位置Q 2串1</b></span>"
+                    f"<span class='ios-kv-v c-blue'>{_esc(qpl_p['legs'])} ({qpl_p['joint_prob']}%{est_s})</span></div>"
+                )
+            st.markdown(
+                "<div class='ios-sec-hdr'>全日精華推薦</div>"
+                f"<div class='ios-kv-list'>{''.join(hi_rows)}</div>",
+                unsafe_allow_html=True,
+            )
+
+        rec_pills = [f"R{r['race_no']}{'★' if r.get('is_g1') else ''}" for r in races] + ["全部"]
+        rec_pmap = {f"R{r['race_no']}{'★' if r.get('is_g1') else ''}": r for r in races}
+        st.markdown("<div class='ios-sec-hdr'>選擇場次</div>", unsafe_allow_html=True)
+        picked_rp = _ios_pills("推薦場次", rec_pills, rec_pills[0], f"rec_rp_{'jp' if is_rec_jp else 'hk'}")
+        target_rs = races if picked_rp == "全部" else [rec_pmap[picked_rp]]
+
+        def _ios_pair_rows(items, empty_txt="本場暫無達標組合"):
+            if not items:
+                return f"<div style='font-size:0.78rem;color:var(--ios-label-3);padding:4px 0;'>{empty_txt}</div>"
+            out = []
+            for x in items:
+                od_s = f"{x['odds']:.1f}倍" if x.get("odds") is not None else f"合理{x.get('fair_odds','--')}倍"
+                ev_val = x.get("ev")
+                ev_cls = "c-green" if (ev_val is not None and ev_val >= 1.08) else ("c-orange" if (ev_val is not None and ev_val >= 0.95) else "")
+                ev_s = f" · EV {ev_val:.2f}" if ev_val is not None else ""
+                out.append(
+                    f"<div class='ios-kv-row'>"
+                    f"<span class='ios-kv-k'><span class='ios-pill p-blue' style='margin-right:5px;'>{_esc(x['pair'])}</span>{_esc(x['label'])}</span>"
+                    f"<span class='ios-kv-v {ev_cls}'>{x['prob']}% · {od_s}{ev_s}</span></div>"
+                )
+            return f"<div class='ios-kv-list' style='margin:6px 0 8px;'>{''.join(out)}</div>"
+
+        def _ios_single_rows(items, empty_txt="本場暫無達標單馬"):
+            if not items:
+                return f"<div style='font-size:0.78rem;color:var(--ios-label-3);padding:4px 0;'>{empty_txt}</div>"
+            out = []
+            for x in items:
+                od_s = f"{x['odds']:.1f}倍" if x.get("odds") is not None else f"合理{x.get('fair_odds','--')}倍"
+                ev_val = x.get("ev")
+                ev_s = f" · EV {ev_val:.2f}" if ev_val is not None else ""
+                out.append(
+                    f"<div class='ios-kv-row'>"
+                    f"<span class='ios-kv-k'><b>({x['horse_no']}){_esc(x['name'])}</b><br>"
+                    f"<span style='font-size:0.70rem;color:var(--ios-label-3);'>{_esc(x.get('reason',''))}</span></span>"
+                    f"<span class='ios-kv-v c-green'>{od_s}{ev_s}</span></div>"
+                )
+            return f"<div class='ios-kv-list' style='margin:6px 0 8px;'>{''.join(out)}</div>"
+
+        show_all_st = (rec_style == "全部")
+        for rc in target_rs:
+            rec = rc.get("recommendations") or {}
+            bal = rec.get("balanced") or {}
+            mkt = rec.get("market_consensus") or {}
+            hev = rec.get("high_ev") or {}
+            qm = rec.get("qpl_matrix") or {}
+            ml = rec.get("multi_leg") or {}
+
+            blocks = []
+            if show_all_st or rec_style == "⚖️ 黃金平衡":
+                blocks.append(
+                    "<div class='ios-strat-box'>"
+                    "<div class='ios-strat-head c-orange'>⚖️ EV × 勝率黃金平衡（最推薦）</div>"
+                    "<div style='font-size:0.74rem;color:var(--ios-label-2);margin-bottom:4px;'>兼顧高命中率與正期望值，剔除過熱大熱與超低命中大冷門</div>"
+                    + _ios_single_rows(bal.get("singles"))
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#FFB340;margin-top:4px;'>平衡連贏 (QIN)</div>"
+                    + _ios_pair_rows(bal.get("qin"))
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#30D158;margin-top:4px;'>平衡位置Q (QPL)</div>"
+                    + _ios_pair_rows(bal.get("qpl"))
+                    + "</div>"
+                )
+
+            if show_all_st or rec_style == "🎯 位置Q專區":
+                blocks.append(
+                    "<div class='ios-strat-box'>"
+                    "<div class='ios-strat-head c-green'>🎯 位置Q (QPL) 四大打法矩陣</div>"
+                    "<div style='font-size:0.74rem;font-weight:700;color:#409CFF;margin-top:6px;'>🔒 1. 保本鐵膽位置Q（最高雙雙入圍率）</div>"
+                    + _ios_pair_rows(qm.get("safe"))
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#30D158;margin-top:6px;'>⚖️ 2. 黃金平衡位置Q（命中率×賠率最優）</div>"
+                    + _ios_pair_rows(qm.get("balanced"))
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#FFB340;margin-top:6px;'>💥 3. 刀仔鋸大樹（AI穩膽 × 中冷伏兵）</div>"
+                    + _ios_pair_rows(qm.get("upset_anchor"), "本場格局偏熱，無顯著冷配熱組合")
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#FF6482;margin-top:6px;'>🌪️ 4. 雙冷門高倍位置Q（小注博高倍）</div>"
+                    + _ios_pair_rows(qm.get("double_longshot"), "本場暫無達標雙冷門正值組合")
+                    + "</div>"
+                )
+
+            if show_all_st or rec_style == "🛡️ 市場共識":
+                blocks.append(
+                    "<div class='ios-strat-box'>"
+                    "<div class='ios-strat-head c-blue'>🛡️ 市場共識穩健組合（高命中防守）</div>"
+                    "<div style='font-size:0.74rem;color:var(--ios-label-2);margin-bottom:4px;'>AI 與大眾資金高度一致，適合穩健收息與過關做膽</div>"
+                    + _ios_single_rows(mkt.get("singles"))
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#409CFF;margin-top:4px;'>高命中連贏 (QIN)</div>"
+                    + _ios_pair_rows(mkt.get("qin"))
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#30D158;margin-top:4px;'>高命中位置Q (QPL)</div>"
+                    + _ios_pair_rows(mkt.get("qpl"))
+                    + "</div>"
+                )
+
+            if show_all_st or rec_style == "💎 高EV狙擊":
+                blocks.append(
+                    "<div class='ios-strat-box'>"
+                    "<div class='ios-strat-head c-pink'>💎 高 EV 價值狙擊（冷門／低估博值）</div>"
+                    "<div style='font-size:0.74rem;color:var(--ios-label-2);margin-bottom:4px;'>鎖定 EV ≥ 1.05 被市場低估馬匹與彩池配對</div>"
+                    + _ios_single_rows(hev.get("singles"), "本場獨贏/位置暫無顯著正 EV")
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#FF6482;margin-top:4px;'>高 EV 連贏狙擊</div>"
+                    + _ios_pair_rows(hev.get("qin"), "本場連贏暫無高 EV 配對")
+                    + "<div style='font-size:0.74rem;font-weight:700;color:#FFB340;margin-top:4px;'>高 EV 位置Q 狙擊</div>"
+                    + _ios_pair_rows(hev.get("qpl"), "本場位置Q 暫無高 EV 配對")
+                    + "</div>"
+                )
+
+            if show_all_st or rec_style == "🔥 複式膽拖":
+                blocks.append(
+                    "<div class='ios-strat-box'>"
+                    "<div class='ios-strat-head'>🔥 複式膽拖 & 三重彩／四連環</div>"
+                    f"<div style='margin-top:4px;'><b>連贏單膽拖：</b>{_esc(ml.get('qin_banker','--'))}</div>"
+                    f"<div><b>位置Q單膽拖：</b>{_esc(ml.get('qpl_banker','--'))}</div>"
+                    f"<div><b>三重彩雙膽：</b>{_esc(ml.get('trio_double_banker','--'))}</div>"
+                    f"<div><b>四連環複式：</b>{_esc(ml.get('quartet_box','--'))}</div>"
+                    "</div>"
+                )
+
+            st.markdown(
+                f"<div class='ios-card'>"
+                f"<div class='ios-card-pad'>"
+                f"<div class='ios-race-title'>{_esc(rc.get('title'))}</div>"
+                f"<div class='ios-race-sub'>{_esc(rc.get('surface_label'))} · {rc.get('distance')}米 · {_esc(rc.get('going',''))}</div>"
+                f"</div>"
+                + "".join(blocks)
+                + "</div>",
+                unsafe_allow_html=True,
+            )
 
 # ==================== TAB 3: 單日回測 ====================
 with tab_bt:
