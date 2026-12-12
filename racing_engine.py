@@ -1116,17 +1116,19 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
                 rd_val = (race_dt - mem['last_date']).days
             rest_score = score_rest_days(rd_val)
         else:
-            # 海外國際賽參戰馬 / 初出新馬：按『國際評分』與『6次近績』等比例校準，確保 125+ 世界級外隊馬與本地馬王完全公平對決！
+            # 海外國際賽參戰馬 / 初出新馬：嚴格尊重真實『6次近績』，僅對 115+ 世界級評分給予合理級別微調，絕不用下限覆蓋差近績！
             f6 = parse_form6_fallback(x.get('form6'))
             is_elite_group = c_code in ('G1', 'G2', 'G3')
-            intl_tier = float(np.clip((eff_r - 108.0) / 12.0, 0.0, 1.8)) if (is_elite_group and eff_r >= 108.0) else 0.0
+            # 只有 115 分以上才進入國際頂尖區間：115->0.0, 120->0.38, 125->0.77, 128+->1.0
+            intl_tier = float(np.clip((eff_r - 115.0) / 13.0, 0.0, 1.2)) if (is_elite_group and eff_r >= 115.0) else 0.0
             if f6 is not None:
                 runs, wins, top3 = float(f6['runs']), float(f6['wins']), float(f6['top3'])
-                smooth_win = max((wins + 0.45) / (runs + 5.5), 0.12 + 0.15 * intl_tier if is_elite_group else 0.0)
-                smooth_p3 = max((top3 + 1.35) / (runs + 5.5), 0.34 + 0.22 * intl_tier if is_elite_group else 0.0)
-                ema_pct = max(f6['ema_pct'], 0.58 + 0.18 * intl_tier if is_elite_group else 0.0)
-                last_ms = 1.5 if f6['last_rank'] == 1 else -max(0.5, (f6['last_rank'] - 1) * 0.75)
-                ema_ms = max((ema_pct - 0.55) * 5.0, -0.5 + 1.6 * intl_tier if is_elite_group else -3.0)
+                form_q = float(f6['ema_pct'])
+                smooth_win = (wins + 0.45) / (runs + 5.5)
+                smooth_p3 = (top3 + 1.35) / (runs + 5.5)
+                ema_pct = float(np.clip(form_q + (0.04 * intl_tier if is_elite_group else 0.0), 0.18, 0.90))
+                last_ms = 1.2 if f6['last_rank'] == 1 else -max(0.4, (f6['last_rank'] - 1) * 0.70)
+                ema_ms = float(np.clip((form_q - 0.55) * 4.5 + (0.35 * intl_tier if is_elite_group else 0.0), -2.8, 1.6))
                 f_nums = [int(k) for k in re.findall(r'\d+', str(x.get('form6', ''))) if 1 <= int(k) <= 20]
                 if len(f_nums) >= 2:
                     p_1 = max(0.0, (12.0 - f_nums[0]) / 11.0)
@@ -1135,22 +1137,23 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
                 else:
                     momentum = 0.0
             else:
-                smooth_win = min(0.45, 0.14 + 0.16 * intl_tier) if is_elite_group else 0.08
-                smooth_p3 = min(0.75, 0.36 + 0.22 * intl_tier) if is_elite_group else 0.24
-                ema_pct = min(0.92, 0.62 + 0.17 * intl_tier) if is_elite_group else 0.45
-                last_ms = (-0.2 + 1.4 * intl_tier) if is_elite_group else -3.0
-                ema_ms = (-0.2 + 1.4 * intl_tier) if is_elite_group else -3.0
+                form_q = float(0.50 + 0.22 * intl_tier) if is_elite_group else 0.45
+                smooth_win = min(0.32, 0.09 + 0.14 * intl_tier) if is_elite_group else 0.08
+                smooth_p3 = min(0.62, 0.28 + 0.22 * intl_tier) if is_elite_group else 0.24
+                ema_pct = form_q
+                last_ms = (-0.4 + 1.1 * intl_tier) if is_elite_group else -3.0
+                ema_ms = (-0.4 + 1.1 * intl_tier) if is_elite_group else -3.0
                 momentum = 0.0
 
-            # G1 海外高國際評分馬依國際評分給予相稱速勢、衝刺力與歷史市場預期（不因無沙田紀錄而被低估）
-            rating_speed_prior = float(np.clip(0.4 + 1.15 * intl_tier, -0.3, 2.5)) if is_elite_group else 0.0
+            # 速勢與市場預期同時受『國際評分』與『實際近績』約束，避免評分120但近績平平的外隊馬虛高
+            rating_speed_prior = float(np.clip(-0.10 + 0.95 * intl_tier + (form_q - 0.55) * 0.9, -0.6, 1.9)) if is_elite_group else 0.0
             ema_sz = max(card_bt_z, rating_speed_prior) if card_bt_z != 0.0 else rating_speed_prior
-            best5_sz = max(ema_sz, rating_speed_prior + (0.35 if is_elite_group else 0.0))
+            best5_sz = max(ema_sz, rating_speed_prior + (0.25 if is_elite_group else 0.0))
             last_sz = ema_sz
-            ema_kick = float(0.08 + 0.16 * intl_tier) if is_elite_group else 0.0
+            ema_kick = float(np.clip(0.02 + 0.12 * intl_tier + (form_q - 0.55) * 0.20, -0.15, 0.28)) if is_elite_group else 0.0
             bw_delta = 0.0
             r_delta = 0.0
-            ema_mkt = float(np.clip(0.12 + 0.15 * intl_tier, 0.08, 0.36)) if is_elite_group else 0.07
+            ema_mkt = float(np.clip(0.06 + 0.14 * form_q + 0.06 * intl_tier, 0.05, 0.28)) if is_elite_group else 0.07
             last_outperf = 0.0
             dist_ratio = 0.0
             rest_score = score_rest_days(x.get('rest_days', 28))
@@ -1164,10 +1167,10 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
         hg_r, hg_3 = (snapshot.get('hg') or {}).get((hid, going_b), (0.0, 0.0))
         g_aff = (hg_3 + 1.0) / (hg_r + 4.0)
 
-        # 海外遠征 G1/G2 頂級馬雖無沙田累積場次，但已在海外同草地/同途程奪冠，取消 0.25 偏低懲罰！
-        if (mem is None or mem.get('runs', 0) < 2) and c_code in ('G1', 'G2', 'G3') and eff_r >= 110.0:
-            intl_t2 = float(np.clip((eff_r - 108.0) / 12.0, 0.0, 1.8))
-            aff_floor = float(np.clip(0.38 + 0.16 * intl_t2, 0.38, 0.66))
+        # 海外遠征 G1/G2 馬僅給予中性偏微正的場地適性保底（絕不超越沙田常勝本地馬）
+        if (mem is None or mem.get('runs', 0) < 2) and c_code in ('G1', 'G2', 'G3') and eff_r >= 115.0:
+            intl_t2 = float(np.clip((eff_r - 115.0) / 13.0, 0.0, 1.2))
+            aff_floor = float(np.clip(0.30 + 0.12 * intl_t2, 0.30, 0.46))
             sv_aff = max(sv_aff, aff_floor)
             d_aff = max(d_aff, aff_floor)
             g_aff = max(g_aff, aff_floor - 0.04)
