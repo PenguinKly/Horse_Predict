@@ -1347,11 +1347,11 @@ function updateDualRadar(raceKey) {
     if (va > vb + 2) aWins++; else if (vb > va + 2) bWins++;
     return `
       <div class="radar-dim-row">
-        <span style="text-align:right;font-weight:800;color:${va>=vb?'#34d399':'#94a3b8'};">${va}</span>
+        <span style="text-align:right;font-weight:800;color:${va>vb?'#34d399':'#94a3b8'};">${va}</span>
         <div class="radar-bar-l"><div class="radar-fill-a" style="width:${va}%"></div></div>
         <span style="text-align:center;color:#cbd5e1;font-weight:700;font-size:11.5px;">${lbl}</span>
         <div class="radar-bar-r"><div class="radar-fill-b" style="width:${vb}%"></div></div>
-        <span style="font-weight:800;color:${vb>=va?'#fbbf24':'#94a3b8'};">${vb}</span>
+        <span style="font-weight:800;color:${vb>va?'#fbbf24':'#94a3b8'};">${vb}</span>
       </div>
     `;
   }).join('');

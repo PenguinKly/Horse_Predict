@@ -985,8 +985,8 @@ def _render_dual_radar_expander(rc: dict, runners: list, is_jp: bool = False):
                 a_wins += 1
             elif vb > va + 2:
                 b_wins += 1
-            ca = "c-blue" if va >= vb else ""
-            cb = "c-orange" if vb >= va else ""
+            ca = "c-blue" if va > vb else ""
+            cb = "c-orange" if vb > va else ""
             dim_rows.append(
                 f"<div class='ios-kv-row'>"
                 f"<span class='ios-kv-v {ca}' style='width:36px;text-align:left;'>{va}</span>"
