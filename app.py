@@ -44,6 +44,8 @@ from racing_engine import (
     fetch_hkjc_live_results,
     analyze_live_track_bias,
     apply_live_track_bias_adjustment,
+    fetch_hkjc_recent_barrier_trials,
+    apply_barrier_trial_adjustment,
     build_race_feature_matrix,
     predict_race_probabilities,
     discounted_harville_quinella_prob,
@@ -88,7 +90,61 @@ _MEM_CACHE = {
     "horse_details": {},  # (mode, horse_id, name) -> (ts, data)
     "hk_df": None, "hk_df_mtime": 0.0,
     "jp_df": None, "jp_df_mtime": 0.0,
+    "hk_trials": None, "hk_trials_ts": 0.0,
 }
+
+
+def _compute_race_radar_scores(X_race, trial_details=None, is_jp=False):
+    """將單場特徵矩陣轉換為 6 大直觀維度 (22~98 分)，供雙馬 PK 雷達圖使用"""
+    n = len(X_race)
+    if n == 0:
+        return []
+
+    def _col_z(cols, weights=None):
+        arr = np.zeros(n, dtype=float)
+        w_sum = 0.0
+        for idx_c, c in enumerate(cols):
+            if c in X_race.columns:
+                v = pd.to_numeric(X_race[c], errors='coerce').fillna(0.0).values.astype(float)
+                std = float(np.std(v))
+                z = (v - float(np.mean(v))) / std if std > 1e-6 else np.zeros(n)
+                w = weights[idx_c] if weights else 1.0
+                arr += z * w
+                w_sum += abs(w)
+        if w_sum > 0:
+            arr /= w_sum
+        return np.clip(62.0 + arr * 18.0, 22.0, 98.0)
+
+    if not is_jp:
+        s_speed = _col_z(['速勢指數EMA', '近5仗最佳速勢', '同場相對評分'], [0.45, 0.30, 0.25])
+        s_kick = _col_z(['近仗後上衝刺力', '近仗名次百分位EMA'], [0.65, 0.35])
+        s_jt = _col_z(['騎師勝率', '近60日騎師手風', '練馬師勝率', '近60日練馬師手風'], [0.35, 0.25, 0.25, 0.15])
+        s_draw = _col_z(['精確檔位優勢值', '跑法步速契合度'], [0.60, 0.40])
+        s_suit = _col_z(['同場地入位率', '同途程入位率', '場地濕度適性'], [0.40, 0.35, 0.25])
+        s_form = _col_z(['近況動能', '近仗超水準表現', '近仗市場預期實力'], [0.40, 0.30, 0.30])
+        if trial_details:
+            for i, td in enumerate(trial_details):
+                if td is not None:
+                    s_form[i] = float(np.clip(s_form[i] * 0.55 + (60.0 + td['score'] * 34.0) * 0.45, 22.0, 98.0))
+        labels = ['速度評分', '末腳衝刺', '騎練手風', '檔位步速', '場地適性', '試閘/近況']
+        mats = [s_speed, s_kick, s_jt, s_draw, s_suit, s_form]
+    else:
+        s_speed = _col_z(['速勢指數EMA', '近5仗最佳速勢', '同場相對馬力'], [0.45, 0.30, 0.25])
+        s_kick = _col_z(['近仗末腳3F_EMA', '近5仗最佳末腳3F'], [0.65, 0.35])
+        s_jt = _col_z(['騎師重賞勝率', '近120日騎師手風', '練馬師重賞勝率'], [0.40, 0.30, 0.30])
+        s_draw = _col_z(['枠番檔位優勢', '步速契合度'], [0.55, 0.45])
+        s_suit = _col_z(['芝泥適性入位率', '同距離帶入位率', '左右轉適性'], [0.40, 0.40, 0.20])
+        s_form = _col_z(['近況名次動能', '近仗市場預期實力', 'G1實績入位率'], [0.35, 0.35, 0.30])
+        labels = ['綜合實力', '末腳 3F', '騎練戰力', '枠番步速', '距離適性', '近況動能']
+        mats = [s_speed, s_kick, s_jt, s_draw, s_suit, s_form]
+
+    out = []
+    for i in range(n):
+        out.append({
+            "labels": labels,
+            "values": [int(round(float(m[i]))) for m in mats],
+        })
+    return out
 
 
 def _get_cached_hk_models():
@@ -716,6 +772,10 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
     exotic_pools = fetch_live_exotic_pools(date_str, venue, session=session)
     live_results = fetch_hkjc_live_results(date_str, venue, session=session)
     track_bias = analyze_live_track_bias(live_results, all_cards, snapshot)
+    if _MEM_CACHE["hk_trials"] is None or (now_ts - _MEM_CACHE["hk_trials_ts"] > 900):
+        _MEM_CACHE["hk_trials"] = fetch_hkjc_recent_barrier_trials(session=session, max_days=8)
+        _MEM_CACHE["hk_trials_ts"] = now_ts
+    trial_map = _MEM_CACHE["hk_trials"] or {}
 
     races_out = []
     sc_done, sc_win, sc_top3, sc_qin = 0, 0, 0, 0
@@ -730,7 +790,22 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
             X_race['近仗市場預期實力'] = m_col * 0.40 + float(m_col.mean()) * 0.60
 
         ai_win_probs, ai_place_probs, _ = predict_race_probabilities(bundle, X_race)
+        ai_win_probs, ai_place_probs, trial_details = apply_barrier_trial_adjustment(
+            ai_win_probs, runners, snapshot, trial_map, meta['date_dt'], place_gamma=place_gamma
+        )
         shap_list = explain_race_predictions(bundle, X_race, top_k=4)
+        for idx_s, td in enumerate(trial_details):
+            if td is not None and idx_s < len(shap_list) and abs(td.get('impact', 0.0)) >= 0.035:
+                entry_t = {
+                    'feature': f"近期試閘表現 ({td['label']})",
+                    'impact': round(float(td['impact']) * 2.2, 3),
+                    'raw': td['comment'][:18] if td.get('comment') else td['label'],
+                }
+                if td['impact'] > 0:
+                    shap_list[idx_s]['pros'] = sorted(shap_list[idx_s]['pros'] + [entry_t], key=lambda x: x['impact'], reverse=True)[:4]
+                else:
+                    shap_list[idx_s]['cons'] = sorted(shap_list[idx_s]['cons'] + [entry_t], key=lambda x: x['impact'])[:4]
+        radar_list = _compute_race_radar_scores(X_race, trial_details=trial_details, is_jp=False)
         r_odds = live_odds.get(r_no, {})
 
         live_w_list = [r_odds.get(r['horse_no'], {}).get('win') for r in runners]
@@ -830,6 +905,8 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
                 "ev": ev,
                 "place_ev": pla_ev,
                 "kelly_pct": kelly_pct,
+                "trial": trial_details[idx] if idx < len(trial_details) else None,
+                "radar": radar_list[idx] if idx < len(radar_list) else None,
                 "shap": shap_list[idx] if idx < len(shap_list) else {"pros": [], "cons": []},
             })
 
@@ -963,6 +1040,7 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
 
         ai_win_probs, ai_place_probs, _ = predict_jra_probabilities(bundle, X_race)
         shap_list = explain_jra_predictions(bundle, X_race, top_k=4)
+        jp_radar_list = _compute_race_radar_scores(X_race, is_jp=True)
 
         live_w_list = [r.get('live_odds') for r in runners]
         benter_active = False
@@ -1044,6 +1122,8 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
                 "ev": ev,
                 "place_ev": None,
                 "kelly_pct": kelly_pct,
+                "trial": None,
+                "radar": jp_radar_list[idx] if idx < len(jp_radar_list) else None,
                 "shap": shap_list[idx] if idx < len(shap_list) else {"pros": [], "cons": []},
             })
 

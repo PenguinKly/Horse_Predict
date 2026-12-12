@@ -2053,3 +2053,238 @@ def apply_live_track_bias_adjustment(win_probs, runners, snapshot, bias_info, pl
     adj_w = np.exp(log_p)
     adj_w = adj_w / float(np.sum(adj_w))
     return adj_w, discounted_harville_place_probs(adj_w, gamma=place_gamma)
+
+
+# ==============================================================================
+# 香港馬會官方試閘表現擷取、語意評分與貝氏維度融合 (Barrier Trial Engine)
+# ==============================================================================
+BARRIER_TRIAL_CACHE_PATH = os.path.join(BASE_DIR, "hk_barrier_trials_cache.json")
+
+TRIAL_POS_WORDS = ('輕鬆', '有餘未盡', '按韁', '大步', '貫注', '順放', '躍躍欲試', '長驅直進', '穩步上前', '力拒', '衝刺', '良佳', '從容')
+TRIAL_NEG_WORDS = ('搶口', '落後', '脫節', '乏力', '慢閘', '力弱', '受困', '不快', '欠順', '失蹄', '被拋離', '一般')
+
+
+def _parse_btresult_page(html_text, trial_date_str):
+    """解析單日馬會試閘網頁 (btresult)，回傳所有出試馬匹紀錄列表"""
+    soup = BeautifulSoup(html_text, 'lxml')
+    try:
+        dt_iso = pd.to_datetime(trial_date_str, dayfirst=True).strftime('%Y-%m-%d')
+    except Exception:
+        dt_iso = trial_date_str
+
+    records = []
+    for tbl in soup.find_all('table'):
+        t_txt = tbl.get_text()
+        if '馬名' not in t_txt or '沿途走勢評述' not in t_txt:
+            continue
+        if any(nt for nt in tbl.find_all('table') if '馬名' in nt.get_text()):
+            continue
+
+        rows = tbl.find_all('tr')
+        col_map = {}
+        start_i = 0
+        for ri, tr in enumerate(rows):
+            cells = [re.sub(r'\s+', '', c.get_text()) for c in tr.find_all(['td', 'th'])]
+            if any('馬名' in c for c in cells) and any('沿途走勢評述' in c or '完成時間' in c for c in cells):
+                for ci, c in enumerate(cells):
+                    col_map[c] = ci
+                start_i = ri + 1
+                break
+        if not col_map:
+            continue
+
+        def _get(cl, *keys):
+            for k in keys:
+                for ck, ci in col_map.items():
+                    if k in ck and ci < len(cl):
+                        return cl[ci]
+            return ""
+
+        batch = []
+        for tr in rows[start_i:]:
+            cl = [re.sub(r'\s+', ' ', c.get_text()).strip() for c in tr.find_all(['td', 'th'])]
+            if len(cl) < 5:
+                continue
+            hid = ""
+            for a in tr.find_all('a', href=True):
+                m_id = re.search(r'horseid=([^&"\'\s]+)', a['href'], flags=re.IGNORECASE)
+                if m_id:
+                    hid = m_id.group(1).strip()
+                    break
+            if not hid:
+                continue
+            run_pos = _get(cl, '沿途走位', '走位')
+            pos_nums = re.findall(r'\d+', run_pos)
+            fin_pos = int(pos_nums[-1]) if pos_nums else (len(batch) + 1)
+            batch.append({
+                'horse_id': hid,
+                'date': trial_date_str,
+                'date_iso': dt_iso,
+                'pos': fin_pos,
+                'margin': _get(cl, '頭馬距離', '距離') or '-',
+                'time': _get(cl, '完成時間', '時間') or '',
+                'result_pass': _get(cl, '結果') or '',
+                'comment': _get(cl, '沿途走勢評述', '評述') or '',
+            })
+
+        fs = len(batch)
+        if fs >= 2:
+            for idx_b, rec in enumerate(batch, 1):
+                if rec['pos'] <= 0 or rec['pos'] > fs + 2:
+                    rec['pos'] = idx_b
+                rec['field_size'] = fs
+                records.append(rec)
+    return records
+
+
+def fetch_hkjc_recent_barrier_trials(session=None, max_days=8):
+    """
+    擷取馬會最近 max_days 個試閘日（約涵蓋近 30 天），並以日期快取於 hk_barrier_trials_cache.json。
+    回傳 dict: { horse_id: [最新試閘紀錄, ...] }
+    """
+    cache = {}
+    if os.path.exists(BARRIER_TRIAL_CACHE_PATH):
+        try:
+            with open(BARRIER_TRIAL_CACHE_PATH, 'r', encoding='utf-8') as f:
+                cache = json.load(f)
+        except Exception:
+            cache = {}
+
+    sess = session or create_http_session(4)
+    try:
+        r0 = sess.get("https://racing.hkjc.com/zh-hk/local/information/btresult", timeout=8)
+        if r0.status_code == 200:
+            soup0 = BeautifulSoup(r0.text, 'lxml')
+            sel = soup0.find('select')
+            avail_dates = []
+            if sel:
+                for opt in sel.find_all('option'):
+                    v = (opt.get('value') or opt.get_text(strip=True)).strip()
+                    if re.match(r'^\d{2}/\d{2}/\d{4}$', v):
+                        avail_dates.append(v)
+            target_dates = avail_dates[:max_days]
+            updated = False
+            if target_dates:
+                # 第一個日期就是剛抓下來的 r0.text
+                d0 = target_dates[0]
+                if d0 not in cache or not cache[d0]:
+                    cache[d0] = _parse_btresult_page(r0.text, d0)
+                    updated = True
+                for dt_s in target_dates[1:]:
+                    if dt_s in cache and cache[dt_s]:
+                        continue
+                    try:
+                        rd = sess.get(f"https://racing.hkjc.com/zh-hk/local/information/btresult?date={dt_s}", timeout=7)
+                        if rd.status_code == 200:
+                            cache[dt_s] = _parse_btresult_page(rd.text, dt_s)
+                            updated = True
+                    except Exception:
+                        continue
+            if updated:
+                # 僅保留最近 16 個試閘日避免快取無限膨脹
+                sorted_keys = sorted(cache.keys(), key=lambda x: pd.to_datetime(x, dayfirst=True, errors='coerce'), reverse=True)[:16]
+                cache = {k: cache[k] for k in sorted_keys}
+                try:
+                    with open(BARRIER_TRIAL_CACHE_PATH, 'w', encoding='utf-8') as f:
+                        json.dump(cache, f, ensure_ascii=False)
+                except Exception:
+                    pass
+    except Exception:
+        pass
+
+    by_horse = {}
+    for _, recs in cache.items():
+        for rec in (recs or []):
+            hid = rec.get('horse_id')
+            if hid:
+                by_horse.setdefault(hid, []).append(rec)
+    for hid in by_horse:
+        by_horse[hid].sort(key=lambda x: x.get('date_iso', ''), reverse=True)
+    return by_horse
+
+
+def evaluate_horse_barrier_trial(trials_list, race_date_dt):
+    """嚴格因果評分單匹馬賽前 45 天內的最近試閘表現，回傳 (-1.0 ~ +1.0) 與摘要"""
+    if not trials_list:
+        return None
+    ref_dt = pd.to_datetime(race_date_dt)
+    valid = []
+    for t in trials_list:
+        tdt = pd.to_datetime(t.get('date_iso'), errors='coerce')
+        if pd.isna(tdt):
+            continue
+        days_ago = int((ref_dt - tdt).days)
+        if 1 <= days_ago <= 45:
+            valid.append((days_ago, t))
+    if not valid:
+        return None
+
+    valid.sort(key=lambda x: x[0])
+    days_ago, best = valid[0]
+    pos = max(1, int(best.get('pos', 5)))
+    fs = max(pos, int(best.get('field_size', 8)))
+    pct = 1.0 - (pos - 1.0) / max(fs - 1.0, 1.0)  # 1st=1.0, last=0.0
+    base_sc = (pct * 2.0) - 1.0  # [-1.0, +1.0]
+
+    cmt = str(best.get('comment') or '')
+    pos_hit = sum(1 for w in TRIAL_POS_WORDS if w in cmt)
+    neg_hit = sum(1 for w in TRIAL_NEG_WORDS if w in cmt)
+    cmt_adj = float(np.clip(pos_hit * 0.14 - neg_hit * 0.16, -0.28, 0.28))
+
+    decay = 1.0 if days_ago <= 14 else (0.78 if days_ago <= 28 else 0.50)
+    score = float(np.clip((base_sc + cmt_adj) * decay, -1.0, 1.0))
+
+    md = best.get('date_iso', '')[5:].replace('-', '/')
+    return {
+        'date': best.get('date_iso', ''),
+        'md': md,
+        'days_ago': days_ago,
+        'pos': pos,
+        'field_size': fs,
+        'margin': best.get('margin', '-'),
+        'time': best.get('time', ''),
+        'comment': cmt,
+        'score': round(score, 3),
+        'label': f"{md} 試閘第{pos}/{fs}名",
+    }
+
+
+def apply_barrier_trial_adjustment(win_probs, runners, snapshot, trial_map, race_date_dt, place_gamma=0.81):
+    """
+    將香港官方試閘表現透過貝氏對數機率校準並入勝率預測與維度拆解：
+    - 初出新馬 (0戰) 與久休復出馬 (休賽 >= 45天) 賦予較高權重 (0.26)
+    - 現役常規出賽馬賦予溫和補強權重 (0.10)
+    回傳: (adj_win_probs, adj_place_probs, trial_details_list)
+    """
+    trial_details = []
+    if not trial_map:
+        return win_probs, discounted_harville_place_probs(win_probs, gamma=place_gamma), [None] * len(runners)
+
+    log_p = np.log(np.clip(win_probs, 1e-6, 1.0))
+    any_adj = False
+    for i, r in enumerate(runners):
+        hid = str(r.get('horse_id') or '')
+        t_eval = evaluate_horse_barrier_trial(trial_map.get(hid), race_date_dt)
+        if t_eval is None:
+            trial_details.append(None)
+            continue
+
+        mem = snapshot['horses'].get(hid)
+        runs = int(mem['runs']) if mem is not None else 0
+        rest_d = r.get('rest_days')
+        is_sparse = (runs == 0) or (rest_d is not None and float(rest_d) >= 45.0)
+        w_trial = 0.26 if is_sparse else 0.10
+        impact = float(np.clip(t_eval['score'] * w_trial, -0.26, 0.26))
+        log_p[i] += impact
+        any_adj = True
+        t_eval['impact'] = round(impact, 3)
+        t_eval['weight_mode'] = '新馬/復出加權' if is_sparse else '常規狀態微調'
+        trial_details.append(t_eval)
+
+    if not any_adj:
+        return win_probs, discounted_harville_place_probs(win_probs, gamma=place_gamma), trial_details
+
+    log_p -= float(np.max(log_p))
+    adj_w = np.exp(log_p)
+    adj_w = adj_w / float(np.sum(adj_w))
+    return adj_w, discounted_harville_place_probs(adj_w, gamma=place_gamma), trial_details
