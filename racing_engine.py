@@ -1116,28 +1116,33 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
                 rd_val = (race_dt - mem['last_date']).days
             rest_score = score_rest_days(rd_val)
         else:
-            # 海外國際賽參戰馬 / 初出新馬：嚴格尊重真實『6次近績』，僅對 115+ 世界級評分給予合理級別微調，絕不用下限覆蓋差近績！
-            f6 = parse_form6_fallback(x.get('form6'))
+            # 海外國際賽參戰馬 / 初出新馬：優先採用 OtherHorse.aspx 真實海外近仗戰績，其次才用排位表 6次近績，絕不盲目猜測！
+            ov_f = x.get('overseas_form')
+            f6 = ov_f if (ov_f and ov_f.get('runs', 0) >= 1) else parse_form6_fallback(x.get('form6'))
             is_elite_group = c_code in ('G1', 'G2', 'G3')
             # 只有 115 分以上才進入國際頂尖區間：115->0.0, 120->0.38, 125->0.77, 128+->1.0
             intl_tier = float(np.clip((eff_r - 115.0) / 13.0, 0.0, 1.2)) if (is_elite_group and eff_r >= 115.0) else 0.0
             if f6 is not None:
                 runs, wins, top3 = float(f6['runs']), float(f6['wins']), float(f6['top3'])
                 form_q = float(f6['ema_pct'])
+                g1_bonus = float(f6.get('g1_top3_rate', 0.0)) * 0.08 if is_elite_group else 0.0
                 smooth_win = (wins + 0.45) / (runs + 5.5)
                 smooth_p3 = (top3 + 1.35) / (runs + 5.5)
-                ema_pct = float(np.clip(form_q + (0.04 * intl_tier if is_elite_group else 0.0), 0.18, 0.90))
-                last_ms = 1.2 if f6['last_rank'] == 1 else -max(0.4, (f6['last_rank'] - 1) * 0.70)
-                ema_ms = float(np.clip((form_q - 0.55) * 4.5 + (0.35 * intl_tier if is_elite_group else 0.0), -2.8, 1.6))
-                f_nums = [int(k) for k in re.findall(r'\d+', str(x.get('form6', ''))) if 1 <= int(k) <= 20]
-                if len(f_nums) >= 2:
-                    p_1 = max(0.0, (12.0 - f_nums[0]) / 11.0)
-                    p_2 = max(0.0, (12.0 - f_nums[1]) / 11.0)
-                    momentum = float(np.clip(p_1 - p_2, -0.8, 0.8))
+                ema_pct = float(np.clip(form_q + (0.04 * intl_tier if is_elite_group else 0.0) + g1_bonus, 0.12, 0.94))
+                last_ms = 1.3 if f6['last_rank'] == 1 else -max(0.4, (f6['last_rank'] - 1) * 0.65)
+                ema_ms = float(np.clip((form_q - 0.55) * 4.5 + (0.35 * intl_tier if is_elite_group else 0.0) + g1_bonus * 4.0, -3.0, 1.8))
+                if 'momentum' in f6:
+                    momentum = float(f6['momentum'])
                 else:
-                    momentum = 0.0
+                    f_nums = [int(k) for k in re.findall(r'\d+', str(x.get('form6', ''))) if 1 <= int(k) <= 20]
+                    if len(f_nums) >= 2:
+                        p_1 = max(0.0, (12.0 - f_nums[0]) / 11.0)
+                        p_2 = max(0.0, (12.0 - f_nums[1]) / 11.0)
+                        momentum = float(np.clip(p_1 - p_2, -0.8, 0.8))
+                    else:
+                        momentum = 0.0
             else:
-                # 首次來港外隊馬（排位表6次近績為'-'）：115~119分保持保守，120+世界頂級一級賽冠軍（如123*切利尼、125*旋律套曲）給予相稱高階先驗
+                # 若連 OtherHorse.aspx 都無往績（極少數），才依國際評分給保守先驗
                 elite_120 = float(np.clip((eff_r - 119.0) / 8.0, 0.0, 1.2)) if (is_elite_group and eff_r >= 120.0) else 0.0
                 form_q = min(0.86, 0.52 + 0.18 * intl_tier + 0.18 * elite_120) if is_elite_group else 0.45
                 smooth_win = min(0.42, 0.09 + 0.12 * intl_tier + 0.14 * elite_120) if is_elite_group else 0.08
@@ -1147,18 +1152,19 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
                 ema_ms = (-0.3 + 0.9 * intl_tier + 0.9 * elite_120) if is_elite_group else -3.0
                 momentum = 0.0
 
-            # 速勢與市場預期同時受『國際評分』與『實際近績』約束，避免評分120但近績平平的外隊馬虛高
-            rating_speed_prior = float(np.clip(-0.10 + 0.95 * intl_tier + (form_q - 0.55) * 0.9, -0.6, 1.9)) if is_elite_group else 0.0
+            # 速勢與市場預期同時受『國際評分』與『真實海外近績』約束：近況火熱的 G1 冠軍如實高分，走下坡的老馬如實扣分
+            rating_speed_prior = float(np.clip(-0.10 + 0.95 * intl_tier + (form_q - 0.55) * 1.1, -0.8, 2.0)) if is_elite_group else 0.0
             ema_sz = max(card_bt_z, rating_speed_prior) if card_bt_z != 0.0 else rating_speed_prior
             best5_sz = max(ema_sz, rating_speed_prior + (0.25 if is_elite_group else 0.0))
             last_sz = ema_sz
-            ema_kick = float(np.clip(0.02 + 0.12 * intl_tier + (form_q - 0.55) * 0.20, -0.15, 0.28)) if is_elite_group else 0.0
+            ema_kick = float(np.clip(0.02 + 0.12 * intl_tier + (form_q - 0.55) * 0.24, -0.20, 0.30)) if is_elite_group else 0.0
             bw_delta = 0.0
             r_delta = 0.0
-            ema_mkt = float(np.clip(0.06 + 0.14 * form_q + 0.06 * intl_tier, 0.05, 0.28)) if is_elite_group else 0.07
+            ema_mkt = float(np.clip(0.06 + 0.15 * form_q + 0.07 * intl_tier, 0.04, 0.30)) if is_elite_group else 0.07
             last_outperf = 0.0
             dist_ratio = 0.0
-            rest_score = score_rest_days(x.get('rest_days', 28))
+            ov_rest = ov_f.get('rest_days') if (ov_f and ov_f.get('rest_days') is not None) else x.get('rest_days', 28)
+            rest_score = score_rest_days(ov_rest)
 
         hsv_r, hsv_3 = snapshot['hsv'].get((hid, vs), (0.0, 0.0))
         sv_aff = (hsv_3 + 1.0) / (hsv_r + 4.0)
@@ -2293,3 +2299,160 @@ def apply_barrier_trial_adjustment(win_probs, runners, snapshot, trial_map, race
     adj_w = np.exp(log_p)
     adj_w = adj_w / float(np.sum(adj_w))
     return adj_w, discounted_harville_place_probs(adj_w, gamma=place_gamma), trial_details
+
+
+# ==============================================================================
+# 海外遠征馬真實海外近績擷取器 (HKJC OtherHorse.aspx -> 精準客觀評分)
+# ==============================================================================
+OVERSEAS_FORM_CACHE_PATH = os.path.join(BASE_DIR, "hk_overseas_form_cache.json")
+
+
+def _parse_overseas_runs_from_otherhorse(html_text):
+    """從馬會 OtherHorse.aspx 擷取海外近仗真實名次 (pos/field_size)、日期與賽事級別"""
+    soup = BeautifulSoup(html_text, 'lxml')
+    runs = []
+    for tbl in soup.find_all('table'):
+        hdr_txt = re.sub(r'\s+', ' ', tbl.get_text())
+        if ('日期' in hdr_txt and '名次' in hdr_txt) and ('途程' in hdr_txt or '賽事' in hdr_txt):
+            if any(nt for nt in tbl.find_all('table') if '日期' in nt.get_text()):
+                continue
+            rows = tbl.find_all('tr')
+            col_map = {}
+            start_i = 0
+            for ri, tr in enumerate(rows):
+                cells = [re.sub(r'\s+', '', c.get_text()) for c in tr.find_all(['td', 'th'])]
+                if any('日期' in c for c in cells) and any('名次' in c for c in cells):
+                    for ci, c in enumerate(cells):
+                        col_map[c] = ci
+                    start_i = ri + 1
+                    break
+            if not col_map:
+                continue
+
+            def _pick(cl, *keys):
+                for k in keys:
+                    for ck, ci in col_map.items():
+                        if k in ck and ci < len(cl):
+                            return cl[ci]
+                return ""
+
+            for tr in rows[start_i:]:
+                cl = [re.sub(r'\s+', ' ', c.get_text()).strip() for c in tr.find_all(['td', 'th'])]
+                if len(cl) < 4:
+                    continue
+                dt_s = _pick(cl, '日期')
+                if not re.search(r'\d{2,4}[/-]\d{1,2}[/-]\d{1,2}', dt_s):
+                    continue
+                pos_s = _pick(cl, '名次')
+                m_pf = re.match(r'^(\d+)\s*/\s*(\d+)$', pos_s)
+                if m_pf:
+                    pos, fs = int(m_pf.group(1)), max(int(m_pf.group(2)), int(m_pf.group(1)))
+                else:
+                    m_p = re.search(r'(\d+)', pos_s)
+                    if not m_p:
+                        continue
+                    pos, fs = int(m_p.group(1)), 12
+                if pos <= 0 or pos > 24:
+                    continue
+                grade_s = (_pick(cl, '級別', '班次', '賽事名稱', '賽事') or '').upper()
+                is_g1 = 'G1' in grade_s or '一級賽' in grade_s
+                runs.append({'date': dt_s, 'pos': pos, 'fs': fs, 'is_g1': is_g1})
+                if len(runs) >= 6:
+                    break
+            if runs:
+                break
+    return runs
+
+
+def enrich_overseas_runners_form(session, all_cards, snapshot):
+    """
+    對沒有香港本地賽績的海外遠征馬（local_rating is None 且 mem is None），
+    並發抓取馬會 OtherHorse.aspx 真實海外近 6 仗名次並快取至 hk_overseas_form_cache.json，
+    讓每一匹海外馬都獲得客觀真實的近況評估！
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    import time
+
+    cache = {}
+    if os.path.exists(OVERSEAS_FORM_CACHE_PATH):
+        try:
+            with open(OVERSEAS_FORM_CACHE_PATH, 'r', encoding='utf-8') as f:
+                cache = json.load(f)
+        except Exception:
+            cache = {}
+
+    now_ts = time.time()
+    need_fetch = set()
+    for _, runners in all_cards:
+        for r in runners:
+            hid = str(r.get('horse_id') or '').strip()
+            if not hid or r.get('local_rating') is not None:
+                continue
+            if snapshot['horses'].get(hid) is not None:
+                continue
+            c_ent = cache.get(hid)
+            if c_ent is None or (now_ts - float(c_ent.get('ts', 0)) > 86400):
+                need_fetch.add(hid)
+
+    if need_fetch:
+        sess = session or create_http_session(6)
+
+        def _fetch_one(hid):
+            u = f"https://racing.hkjc.com/racing/information/Chinese/Horse/OtherHorse.aspx?HorseId={hid}"
+            try:
+                resp = sess.get(u, timeout=7)
+                if resp.status_code == 200:
+                    return hid, _parse_overseas_runs_from_otherhorse(resp.text)
+            except Exception:
+                pass
+            return hid, []
+
+        with ThreadPoolExecutor(max_workers=6) as ex:
+            for hid, runs in ex.map(_fetch_one, list(need_fetch)):
+                cache[hid] = {'ts': now_ts, 'runs': runs}
+
+        try:
+            with open(OVERSEAS_FORM_CACHE_PATH, 'w', encoding='utf-8') as f:
+                json.dump(cache, f, ensure_ascii=False)
+        except Exception:
+            pass
+
+    for meta, runners in all_cards:
+        race_dt = pd.to_datetime(meta.get('date_dt', datetime.now()))
+        for r in runners:
+            hid = str(r.get('horse_id') or '').strip()
+            if not hid or r.get('local_rating') is not None or snapshot['horses'].get(hid) is not None:
+                continue
+            raw_runs = (cache.get(hid) or {}).get('runs') or []
+            # 嚴格因果：只採計賽日之前的海外賽事
+            valid = []
+            for rr in raw_runs:
+                rdt = pd.to_datetime(rr.get('date'), dayfirst=True, errors='coerce')
+                if not pd.isna(rdt) and rdt < race_dt:
+                    valid.append((rdt, rr))
+            if not valid:
+                continue
+            valid.sort(key=lambda x: x[0], reverse=True)
+            top6 = valid[:6]
+            pcts = [max(0.0, (x['fs'] - x['pos']) / max(x['fs'] - 1.0, 1.0)) for _, x in top6]
+            weights = np.array([0.55 ** i for i in range(len(pcts))])
+            ema_pct = float(np.sum(np.array(pcts) * weights) / np.sum(weights))
+            wins = sum(1 for _, x in top6 if x['pos'] == 1)
+            top3 = sum(1 for _, x in top6 if x['pos'] <= 3)
+            g1_top3 = sum(1 for _, x in top6 if x.get('is_g1') and x['pos'] <= 3)
+            mom = float(np.clip(pcts[0] - pcts[1], -0.8, 0.8)) if len(pcts) >= 2 else 0.0
+            rest_d = int((race_dt - top6[0][0]).days)
+            form_str = "/".join(str(x['pos']) for _, x in top6)
+            r['overseas_form'] = {
+                'runs': len(top6),
+                'wins': wins,
+                'top3': top3,
+                'ema_pct': round(ema_pct, 4),
+                'last_rank': int(top6[0][1]['pos']),
+                'g1_top3_rate': round(g1_top3 / len(top6), 3),
+                'momentum': round(mom, 3),
+                'rest_days': rest_d,
+                'form_str': form_str,
+            }
+            if not r.get('form6') or str(r.get('form6')).strip() in ('-', '--'):
+                r['form6'] = f"海外 {form_str}"

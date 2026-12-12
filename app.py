@@ -46,6 +46,7 @@ from racing_engine import (
     apply_live_track_bias_adjustment,
     fetch_hkjc_recent_barrier_trials,
     apply_barrier_trial_adjustment,
+    enrich_overseas_runners_form,
     build_race_feature_matrix,
     predict_race_probabilities,
     discounted_harville_quinella_prob,
@@ -715,6 +716,7 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
     b_beta = round(mw, 2)
 
     snapshot = enrich_missing_runners_on_the_fly(session, all_cards, snapshot)
+    enrich_overseas_runners_form(session, all_cards, snapshot)
     live_odds = fetch_live_hkjc_odds(date_str, venue, session=session)
     exotic_pools = fetch_live_exotic_pools(date_str, venue, session=session)
     live_results = fetch_hkjc_live_results(date_str, venue, session=session)
