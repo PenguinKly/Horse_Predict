@@ -1137,12 +1137,14 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
                 else:
                     momentum = 0.0
             else:
-                form_q = float(0.50 + 0.22 * intl_tier) if is_elite_group else 0.45
-                smooth_win = min(0.32, 0.09 + 0.14 * intl_tier) if is_elite_group else 0.08
-                smooth_p3 = min(0.62, 0.28 + 0.22 * intl_tier) if is_elite_group else 0.24
+                # 首次來港外隊馬（排位表6次近績為'-'）：115~119分保持保守，120+世界頂級一級賽冠軍（如123*切利尼、125*旋律套曲）給予相稱高階先驗
+                elite_120 = float(np.clip((eff_r - 119.0) / 8.0, 0.0, 1.2)) if (is_elite_group and eff_r >= 120.0) else 0.0
+                form_q = min(0.86, 0.52 + 0.18 * intl_tier + 0.18 * elite_120) if is_elite_group else 0.45
+                smooth_win = min(0.42, 0.09 + 0.12 * intl_tier + 0.14 * elite_120) if is_elite_group else 0.08
+                smooth_p3 = min(0.72, 0.28 + 0.18 * intl_tier + 0.18 * elite_120) if is_elite_group else 0.24
                 ema_pct = form_q
-                last_ms = (-0.4 + 1.1 * intl_tier) if is_elite_group else -3.0
-                ema_ms = (-0.4 + 1.1 * intl_tier) if is_elite_group else -3.0
+                last_ms = (-0.3 + 0.9 * intl_tier + 0.9 * elite_120) if is_elite_group else -3.0
+                ema_ms = (-0.3 + 0.9 * intl_tier + 0.9 * elite_120) if is_elite_group else -3.0
                 momentum = 0.0
 
             # 速勢與市場預期同時受『國際評分』與『實際近績』約束，避免評分120但近績平平的外隊馬虛高
