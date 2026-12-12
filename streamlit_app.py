@@ -967,8 +967,14 @@ def _render_dual_radar_expander(rc: dict, runners: list, is_jp: bool = False):
 
         r_a = runners[opts.index(sel_a)]
         r_b = runners[opts.index(sel_b)]
-        rad_a = r_a.get("radar") or {"labels": ["速度", "末腳", "騎練", "檔位", "適性", "近況"], "values": [60] * 6}
-        rad_b = r_b.get("radar") or {"labels": rad_a["labels"], "values": [60] * 6}
+        if not r_a.get("radar") or not r_b.get("radar"):
+            st.markdown(
+                "<div class='ios-notice ios-notice-warn'>💡 目前畫面為升級前的快取結果，請點上方 <b>「開始預測」</b> 重新運算一次，即可顯示最新六維雷達與試閘數據！</div>",
+                unsafe_allow_html=True,
+            )
+            return
+        rad_a = r_a["radar"]
+        rad_b = r_b["radar"]
 
         st.markdown(_build_ios_dual_radar_svg(r_a, r_b), unsafe_allow_html=True)
 
