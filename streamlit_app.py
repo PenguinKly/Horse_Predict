@@ -1,5 +1,4 @@
 import html
-import math
 import os
 import warnings
 from datetime import date, datetime, timedelta, timezone
@@ -912,106 +911,7 @@ def _render_race_card(rc: dict, is_jp: bool = False):
             rows.append(row)
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
 
-    _render_dual_radar_expander(rc, runners, is_jp=is_jp)
     _render_horse_detail_expander(rc, runners, is_jp=is_jp)
-
-
-def _build_ios_dual_radar_svg(r_a: dict, r_b: dict) -> str:
-    rad_a = r_a.get("radar") or {"labels": ["速度", "末腳", "騎練", "檔位", "適性", "近況"], "values": [60] * 6}
-    rad_b = r_b.get("radar") or {"labels": rad_a["labels"], "values": [60] * 6}
-    labels = rad_a["labels"]
-    cx, cy, rad = 130.0, 118.0, 76.0
-
-    def _pt(idx, frac):
-        ang = (-math.pi / 2.0) + (idx * 2.0 * math.pi / 6.0)
-        return cx + rad * frac * math.cos(ang), cy + rad * frac * math.sin(ang)
-
-    rings = []
-    for f in (0.33, 0.66, 1.0):
-        pts = " ".join(f"{_pt(i, f)[0]:.1f},{_pt(i, f)[1]:.1f}" for i in range(6))
-        rings.append(f"<polygon points='{pts}' fill='none' stroke='rgba(235,235,245,0.16)' stroke-width='1'/>")
-
-    axes = []
-    for i in range(6):
-        x, y = _pt(i, 1.0)
-        lx, ly = _pt(i, 1.25)
-        axes.append(
-            f"<line x1='{cx:.1f}' y1='{cy:.1f}' x2='{x:.1f}' y2='{y:.1f}' stroke='rgba(235,235,245,0.14)' stroke-width='1'/>"
-            f"<text x='{lx:.1f}' y='{ly+4:.1f}' text-anchor='middle' fill='rgba(235,235,245,0.82)' font-size='11' font-weight='600'>{_esc(labels[i])}</text>"
-        )
-
-    pts_a = " ".join(f"{_pt(i, v / 100.0)[0]:.1f},{_pt(i, v / 100.0)[1]:.1f}" for i, v in enumerate(rad_a["values"]))
-    pts_b = " ".join(f"{_pt(i, v / 100.0)[0]:.1f},{_pt(i, v / 100.0)[1]:.1f}" for i, v in enumerate(rad_b["values"]))
-    return (
-        "<svg viewBox='0 0 260 236' style='width:100%;max-width:255px;height:auto;display:block;margin:0 auto;'>"
-        + "".join(rings)
-        + "".join(axes)
-        + f"<polygon points='{pts_b}' fill='rgba(255,159,10,0.22)' stroke='#FF9F0A' stroke-width='2'/>"
-        + f"<polygon points='{pts_a}' fill='rgba(10,132,255,0.26)' stroke='#0A84FF' stroke-width='2.2'/>"
-        + "</svg>"
-    )
-
-
-def _render_dual_radar_expander(rc: dict, runners: list, is_jp: bool = False):
-    if len(runners) < 2:
-        return
-    mode = "jp" if is_jp else "hk"
-    rk_key = f"{mode}_{rc.get('date','')}_{rc.get('race_no', 0)}"
-    with st.expander("⚔️ 雙馬 PK 六維雷達對比", expanded=False):
-        opts = [f"#{r.get('rank')} ({r.get('horse_no')}) {r.get('name')} · {r.get('win_prob',0)*100:.1f}%" for r in runners]
-        c1, c2 = st.columns(2)
-        with c1:
-            sel_a = st.selectbox("藍方馬 A", opts, index=0, key=f"rpk_a_{rk_key}")
-        with c2:
-            sel_b = st.selectbox("橙方馬 B", opts, index=min(1, len(opts) - 1), key=f"rpk_b_{rk_key}")
-
-        r_a = runners[opts.index(sel_a)]
-        r_b = runners[opts.index(sel_b)]
-        if not r_a.get("radar") or not r_b.get("radar"):
-            st.markdown(
-                "<div class='ios-notice ios-notice-warn'>💡 目前畫面為升級前的快取結果，請點上方 <b>「開始預測」</b> 重新運算一次，即可顯示最新六維雷達與試閘數據！</div>",
-                unsafe_allow_html=True,
-            )
-            return
-        rad_a = r_a["radar"]
-        rad_b = r_b["radar"]
-
-        st.markdown(_build_ios_dual_radar_svg(r_a, r_b), unsafe_allow_html=True)
-
-        a_wins, b_wins = 0, 0
-        dim_rows = []
-        for lbl, va, vb in zip(rad_a["labels"], rad_a["values"], rad_b["values"]):
-            if va > vb + 2:
-                a_wins += 1
-            elif vb > va + 2:
-                b_wins += 1
-            ca = "c-blue" if va > vb else ""
-            cb = "c-orange" if vb > va else ""
-            dim_rows.append(
-                f"<div class='ios-kv-row'>"
-                f"<span class='ios-kv-v {ca}' style='width:36px;text-align:left;'>{va}</span>"
-                f"<span class='ios-kv-k' style='flex:1;text-align:center;'>{_esc(lbl)}</span>"
-                f"<span class='ios-kv-v {cb}' style='width:36px;text-align:right;'>{vb}</span>"
-                f"</div>"
-            )
-
-        wp_a, wp_b = r_a.get("win_prob", 0) * 100.0, r_b.get("win_prob", 0) * 100.0
-        if wp_a >= wp_b + 4.0:
-            v_txt = f"<b>({r_a['horse_no']}){_esc(r_a['name'])}</b> 勝率領先（{wp_a:.1f}% vs {wp_b:.1f}%），較適合做<b>單膽</b>；<b>({r_b['horse_no']}){_esc(r_b['name'])}</b> 作主要拖腳。"
-        elif wp_b >= wp_a + 4.0:
-            v_txt = f"<b>({r_b['horse_no']}){_esc(r_b['name'])}</b> 勝率佔優（{wp_b:.1f}% vs {wp_a:.1f}%），較適合做<b>單膽</b>；<b>({r_a['horse_no']}){_esc(r_a['name'])}</b> 作主要拖腳。"
-        else:
-            v_txt = f"兩匹實力極接近（{wp_a:.1f}% vs {wp_b:.1f}%），建議<b>雙膽互串連贏／位置Q</b>！"
-
-        st.markdown(
-            f"<div class='ios-kv-list'>"
-            f"<div class='ios-kv-row'><span class='ios-kv-v c-blue'>● ({r_a['horse_no']}){_esc(r_a['name'])}</span>"
-            f"<span class='ios-kv-v c-orange'>● ({r_b['horse_no']}){_esc(r_b['name'])}</span></div>"
-            + "".join(dim_rows)
-            + "</div>"
-            + f"<div class='ios-notice'>{v_txt}（六維 {a_wins} 勝 vs {b_wins} 勝）</div>",
-            unsafe_allow_html=True,
-        )
 
 
 def _render_horse_detail_expander(rc: dict, runners: list, is_jp: bool = False):

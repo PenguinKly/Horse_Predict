@@ -94,59 +94,6 @@ _MEM_CACHE = {
 }
 
 
-def _compute_race_radar_scores(X_race, trial_details=None, is_jp=False):
-    """將單場特徵矩陣轉換為 6 大直觀維度 (22~98 分)，供雙馬 PK 雷達圖使用"""
-    n = len(X_race)
-    if n == 0:
-        return []
-
-    def _col_z(cols, weights=None):
-        arr = np.zeros(n, dtype=float)
-        w_sum = 0.0
-        for idx_c, c in enumerate(cols):
-            if c in X_race.columns:
-                v = pd.to_numeric(X_race[c], errors='coerce').fillna(0.0).values.astype(float)
-                std = float(np.std(v))
-                z = (v - float(np.mean(v))) / std if std > 1e-6 else np.zeros(n)
-                w = weights[idx_c] if weights else 1.0
-                arr += z * w
-                w_sum += abs(w)
-        if w_sum > 0:
-            arr /= w_sum
-        return np.clip(62.0 + arr * 18.0, 22.0, 98.0)
-
-    if not is_jp:
-        s_speed = _col_z(['近仗速勢EMA', '近五仗巔峰速勢', '相對同場平均評分', '讓磅修正實力值'], [0.35, 0.25, 0.25, 0.15])
-        s_kick = _col_z(['近仗後上衝刺力', '近仗名次百分位EMA', '近三仗馬位分EMA'], [0.45, 0.30, 0.25])
-        s_jt = _col_z(['綜合貝葉斯騎練指數', '近60日騎師手風', '近60日練馬師手風', '騎師強配升級度'], [0.40, 0.25, 0.20, 0.15])
-        s_draw = _col_z(['精確檔位優勢值', '步速跑法協同指數'], [0.55, 0.45])
-        s_suit = _col_z(['同場地泥草適性', '同途程適性', '場地濕度適性'], [0.40, 0.35, 0.25])
-        s_form = _col_z(['狀態動能斜率', '上仗超越市場預期度', '近仗市場預期實力'], [0.35, 0.30, 0.35])
-        if trial_details:
-            for i, td in enumerate(trial_details):
-                if td is not None:
-                    s_form[i] = float(np.clip(s_form[i] * 0.55 + (60.0 + td['score'] * 34.0) * 0.45, 22.0, 98.0))
-        labels = ['速度評分', '末腳衝刺', '騎練手風', '檔位步速', '場地適性', '試閘/近況']
-        mats = [s_speed, s_kick, s_jt, s_draw, s_suit, s_form]
-    else:
-        s_speed = _col_z(['近仗速勢EMA', '近五仗巔峰速勢', '重賞實績積分', '賽事級別分'], [0.35, 0.25, 0.25, 0.15])
-        s_kick = _col_z(['近仗末腳3F_EMA', '上仗末腳3F優勢'], [0.65, 0.35])
-        s_jt = _col_z(['綜合JRA騎練指數', '近120日騎師手風'], [0.60, 0.40])
-        s_draw = _col_z(['精確枠番檔位優勢', '步速跑法協同指數'], [0.55, 0.45])
-        s_suit = _col_z(['同芝泥適性', '同距離適性', '同左右轉適性', '急坂場地適性'], [0.35, 0.35, 0.15, 0.15])
-        s_form = _col_z(['狀態動能斜率', '近仗市場預期實力', '平滑歷史入位率'], [0.30, 0.40, 0.30])
-        labels = ['綜合實力', '末腳 3F', '騎練戰力', '枠番步速', '距離適性', '近況動能']
-        mats = [s_speed, s_kick, s_jt, s_draw, s_suit, s_form]
-
-    out = []
-    for i in range(n):
-        out.append({
-            "labels": labels,
-            "values": [int(round(float(m[i]))) for m in mats],
-        })
-    return out
-
-
 def _get_cached_hk_models():
     from racing_engine import SNAPSHOT_PATH
     bm = os.path.getmtime(MODEL_BUNDLE_PATH) if os.path.exists(MODEL_BUNDLE_PATH) else 0.0
@@ -805,7 +752,6 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
                     shap_list[idx_s]['pros'] = sorted(shap_list[idx_s]['pros'] + [entry_t], key=lambda x: x['impact'], reverse=True)[:4]
                 else:
                     shap_list[idx_s]['cons'] = sorted(shap_list[idx_s]['cons'] + [entry_t], key=lambda x: x['impact'])[:4]
-        radar_list = _compute_race_radar_scores(X_race, trial_details=trial_details, is_jp=False)
         r_odds = live_odds.get(r_no, {})
 
         live_w_list = [r_odds.get(r['horse_no'], {}).get('win') for r in runners]
@@ -906,7 +852,6 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
                 "place_ev": pla_ev,
                 "kelly_pct": kelly_pct,
                 "trial": trial_details[idx] if idx < len(trial_details) else None,
-                "radar": radar_list[idx] if idx < len(radar_list) else None,
                 "shap": shap_list[idx] if idx < len(shap_list) else {"pros": [], "cons": []},
             })
 
@@ -1040,7 +985,6 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
 
         ai_win_probs, ai_place_probs, _ = predict_jra_probabilities(bundle, X_race)
         shap_list = explain_jra_predictions(bundle, X_race, top_k=4)
-        jp_radar_list = _compute_race_radar_scores(X_race, is_jp=True)
 
         live_w_list = [r.get('live_odds') for r in runners]
         benter_active = False
@@ -1123,7 +1067,6 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
                 "place_ev": None,
                 "kelly_pct": kelly_pct,
                 "trial": None,
-                "radar": jp_radar_list[idx] if idx < len(jp_radar_list) else None,
                 "shap": shap_list[idx] if idx < len(shap_list) else {"pros": [], "cons": []},
             })
 
