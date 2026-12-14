@@ -47,6 +47,7 @@ from racing_engine import (
     fetch_hkjc_recent_barrier_trials,
     apply_barrier_trial_adjustment,
     enrich_overseas_runners_form,
+    apply_overseas_adaptation_and_fatigue_adjustment,
     build_race_feature_matrix,
     predict_race_probabilities,
     discounted_harville_quinella_prob,
@@ -742,6 +743,9 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
         ai_win_probs, ai_place_probs, trial_details = apply_barrier_trial_adjustment(
             ai_win_probs, runners, snapshot, trial_map, meta['date_dt'], place_gamma=place_gamma
         )
+        ai_win_probs, ai_place_probs, ov_notes_list = apply_overseas_adaptation_and_fatigue_adjustment(
+            ai_win_probs, runners, meta, snapshot, place_gamma=place_gamma
+        )
         shap_list = explain_race_predictions(bundle, X_race, top_k=4)
         for idx_s, td in enumerate(trial_details):
             if td is not None and idx_s < len(shap_list) and abs(td.get('impact', 0.0)) >= 0.035:
@@ -754,6 +758,9 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
                     shap_list[idx_s]['pros'] = sorted(shap_list[idx_s]['pros'] + [entry_t], key=lambda x: x['impact'], reverse=True)[:4]
                 else:
                     shap_list[idx_s]['cons'] = sorted(shap_list[idx_s]['cons'] + [entry_t], key=lambda x: x['impact'])[:4]
+        for idx_s, ov_notes in enumerate(ov_notes_list):
+            if ov_notes and idx_s < len(shap_list):
+                shap_list[idx_s]['cons'] = sorted(shap_list[idx_s]['cons'] + ov_notes, key=lambda x: x['impact'])[:4]
         r_odds = live_odds.get(r_no, {})
 
         live_w_list = [r_odds.get(r['horse_no'], {}).get('win') for r in runners]

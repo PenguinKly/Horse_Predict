@@ -1182,7 +1182,7 @@ with tab_hk:
                 _render_race_card(pill_map[picked_pill], is_jp=False)
     else:
         st.markdown(
-            "<div class='ios-notice'>選擇上方賽馬日後，點擊 <b>開始香港預測</b> 即可取得 31 維三模型勝率、場地狀況與即時 EV 價值馬。</div>",
+            "<div class='ios-notice'>選擇上方賽馬日後，點擊 <b>開始香港預測</b> 即可取得 32 維三模型勝率、試閘／疲勞分析與即時 EV 價值馬。</div>",
             unsafe_allow_html=True,
         )
 
@@ -1497,7 +1497,7 @@ with tab_stat:
     hk_s = status.get("hk", {})
     jp_s = status.get("jp", {})
 
-    st.markdown("<div class='ios-sec-hdr'>香港 31 維三模型 · 樣本外驗證</div>", unsafe_allow_html=True)
+    st.markdown("<div class='ios-sec-hdr'>香港 32 維三模型 · 樣本外驗證</div>", unsafe_allow_html=True)
     st.markdown(
         f"<div class='ios-kpi-group'>"
         f"<div class='ios-kpi-item'><div class='ios-kpi-lbl'>最新賽日</div><div class='ios-kpi-val'>{_esc(hk_s.get('latest_date','--'))[5:]}</div></div>"

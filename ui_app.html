@@ -649,7 +649,7 @@
 
     <div class="sidebar-footer">
       <div class="mini-stat">
-        <div class="mini-stat-title"><span>🇭🇰 香港 31維三模型</span><span class="dot-g">● 就緒</span></div>
+        <div class="mini-stat-title"><span>🇭🇰 香港 32維三模型</span><span class="dot-g">● 就緒</span></div>
         <div class="mini-stat-val" id="sb-hk-stat">載入中...</div>
       </div>
       <div class="mini-stat">
@@ -696,7 +696,7 @@
         <div id="hk-results">
           <div class="empty-state">
             <div class="big-ico">🇭🇰</div>
-            <h3>準備就緒 · 選擇賽馬日即可進行 31 維度異質三模型預測</h3>
+            <h3>準備就緒 · 選擇賽馬日即可進行 32 維度異質三模型預測</h3>
             <p>支援 Benter 市場融合、位置 EV、臨場落飛雷達、1/4 凱利注碼，點擊任一馬匹即可展開 TreeSHAP AI 決策理由！</p>
           </div>
         </div>
@@ -801,7 +801,7 @@
         <div class="control-card">
           <div class="ctrl-group">
             <button class="btn btn-hk" onclick="runTaskStream('main.py', [], 'admin-console')">📥 更新香港資料庫</button>
-            <button class="btn btn-ghost" onclick="runTaskStream('auto_tune_ai.py', [], 'admin-console')">🧠 重訓香港 31 維三模型</button>
+            <button class="btn btn-ghost" onclick="runTaskStream('auto_tune_ai.py', [], 'admin-console')">🧠 重訓香港 32 維三模型</button>
             <button class="btn btn-jp" onclick="runTaskStream('jra_scraper.py', [], 'admin-console')">📥 更新日本 JRA 資料庫</button>
             <button class="btn btn-ghost" onclick="runTaskStream('jra_train.py', [], 'admin-console')">🧠 重訓日本 29 維三模型</button>
           </div>
@@ -1050,10 +1050,10 @@ function switchView(v) {
   else nav.classList.add('active-blue');
 
   const titles = {
-    hk: ['🇭🇰 香港賽馬實戰預測與 EV 價值分析', '31 維度三模型 · 即時開獎戰報 · 賽道偏差雷達 · 2D 走位沙盤 · 連贏/位置Q EV 掃描'],
+    hk: ['🇭🇰 香港賽馬實戰預測與 EV 價值分析', '32 維度三模型 · 90日累積疲勞 · 試閘與海外適應校準 · 2D 走位沙盤 · 連贏/位置Q EV 掃描'],
     jp: ['🇯🇵 日本中央競馬 (JRA) 重賞 / G1 預測', '29 維度日本三模型 · netkeiba + Yahoo競馬 + 馬會三重備援 · 2D 走位沙盤 · TreeSHAP'],
     bets: ['🎯 多風格量化投注推薦與位置Q矩陣', '提供市場共識穩健、EV×勝率黃金平衡、高 EV 冷門狙擊、位置Q 四大打法與複式過關'],
-    weights: ['📊 港日三模型特徵權重視覺化', '比較香港 31 維度與日本 29 維度決策權重 (XGBRanker + LGBMRanker + XGBClassifier)'],
+    weights: ['📊 港日三模型特徵權重視覺化', '比較香港 32 維度與日本 29 維度決策權重 (XGBRanker + LGBMRanker + XGBClassifier)'],
     backtest: ['🏆 嚴格樣本外無洩漏歷史回測與資金曲線', '採用切分前模型與歷史截斷快照，呈現真實命中率、1/4 凱利資金曲線與最大回撤'],
     admin: ['⚙️ 資料庫管理與模型訓練中心', '一鍵增量更新 HKJC / 低速防封更新 JRA 資料庫與異質三模型尋優重訓']
   };
@@ -1071,7 +1071,7 @@ function renderEquityCurve(hk) {
   const badges = document.getElementById('equity-badges');
   const pts = hk.equity_curve || [];
   if (!pts.length) {
-    sub.textContent = '請先在「資料庫與模型訓練」重訓 31 維香港模型以產生最新 35 日資金曲線。';
+    sub.textContent = '請先在「資料庫與模型訓練」重訓 32 維香港模型以產生最新 35 日資金曲線。';
     wrap.innerHTML = '';
     return;
   }

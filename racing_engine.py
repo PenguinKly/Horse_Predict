@@ -60,8 +60,9 @@ FEATURE_COLS = [
     '增減程比例',
     '精確檔位優勢值',
     '步速跑法協同指數',
-    # F. 體態體重、新鮮度、配備與長短期貝葉斯騎練動能
+    # F. 體態體重、新鮮度、累積疲勞、配備與長短期貝葉斯騎練動能
     '休賽新鮮度分數',
+    '近90日累積疲勞度',
     '馬匹體重變化偏離',
     '初次重點配備加成',
     '綜合貝葉斯騎練指數',
@@ -732,6 +733,27 @@ def prepare_historical_training_dataframe(raw_df):
     hg_top3 = df.groupby(['馬匹編號', 'going_bucket'])['is_top3'].cumsum() - df['is_top3']
     df['場地濕度適性'] = (hg_top3 + 1.0) / (hg_runs + 4.0)
 
+    # 嚴格因果『近90日累積疲勞度』：計算賽前 90 天內已出賽次數（0~2場新鮮、3場正常、4+場密集疲勞）
+    ts_days = (df['日期_dt'].astype('int64') // 86400000000000).values
+    hid_vals = df['馬匹編號'].values
+    fatigue_arr = np.zeros(len(df), dtype=float)
+    n_rows = len(df)
+    start_idx = 0
+    while start_idx < n_rows:
+        end_idx = start_idx + 1
+        h_cur = hid_vals[start_idx]
+        while end_idx < n_rows and hid_vals[end_idx] == h_cur:
+            end_idx += 1
+        left = start_idx
+        for cur in range(start_idx, end_idx):
+            cur_d = ts_days[cur]
+            while left < cur and (cur_d - ts_days[left]) > 90:
+                left += 1
+            r90 = float(cur - left)
+            fatigue_arr[cur] = float(np.clip((r90 - 2.0) / 3.0, -0.5, 2.0))
+        start_idx = end_idx
+    df['近90日累積疲勞度'] = fatigue_arr
+
     # 4. 重新按全域時間排序，計算因果貝葉斯騎師、練馬師、合作勝率
     df = df.sort_values(by=['日期_dt', '場次_num', '名次_數值']).reset_index(drop=True)
 
@@ -939,6 +961,7 @@ def build_inference_snapshot(df_clean, par_dict=None, cutoff_date=None, needed_h
             'ema_kick': ema_kick,
             'ema_bw': ema_bw,
             'last_jockey': str(grp['騎師_clean'].iloc[-1]),
+            'recent_dates': grp['日期_dt'].tail(6).tolist(),
         }
 
     # 騎師、練馬師（生涯 + 近60日手風）、合作與場地途程濕度統計
@@ -1115,6 +1138,9 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
             if rd_val is None or pd.isna(rd_val):
                 rd_val = (race_dt - mem['last_date']).days
             rest_score = score_rest_days(rd_val)
+            rec_dts = mem.get('recent_dates') or ([mem['last_date']] if mem.get('last_date') is not None else [])
+            runs_90d = sum(1 for d_prev in rec_dts if 1 <= (race_dt - pd.to_datetime(d_prev)).days <= 90)
+            fatigue_90d = float(np.clip((float(runs_90d) - 2.0) / 3.0, -0.5, 2.0))
         else:
             # 海外國際賽參戰馬 / 初出新馬：優先採用 OtherHorse.aspx 真實海外近仗戰績，其次才用排位表 6次近績，絕不盲目猜測！
             ov_f = x.get('overseas_form')
@@ -1165,6 +1191,8 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
             dist_ratio = 0.0
             ov_rest = ov_f.get('rest_days') if (ov_f and ov_f.get('rest_days') is not None) else x.get('rest_days', 28)
             rest_score = score_rest_days(ov_rest)
+            ov_r90 = float(ov_f.get('runs_90d', 2)) if ov_f else 2.0
+            fatigue_90d = float(np.clip((ov_r90 - 2.0) / 3.0, -0.5, 2.0))
 
         hsv_r, hsv_3 = snapshot['hsv'].get((hid, vs), (0.0, 0.0))
         sv_aff = (hsv_3 + 1.0) / (hsv_r + 4.0)
@@ -1175,13 +1203,15 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
         hg_r, hg_3 = (snapshot.get('hg') or {}).get((hid, going_b), (0.0, 0.0))
         g_aff = (hg_3 + 1.0) / (hg_r + 4.0)
 
-        # 海外遠征 G1/G2 馬僅給予中性偏微正的場地適性保底（絕不超越沙田常勝本地馬）
+        # 海外遠征 G1/G2 馬僅給予溫和中性場地適性保底（曾跑沙田上名者較高，首次來港者嚴格壓低避免高估）
         if (mem is None or mem.get('runs', 0) < 2) and c_code in ('G1', 'G2', 'G3') and eff_r >= 115.0:
+            ov_f2 = x.get('overseas_form') or {}
+            has_st = bool(ov_f2.get('has_st_experience'))
             intl_t2 = float(np.clip((eff_r - 115.0) / 13.0, 0.0, 1.2))
-            aff_floor = float(np.clip(0.30 + 0.12 * intl_t2, 0.30, 0.46))
+            aff_floor = float(np.clip((0.34 if has_st else 0.25) + 0.08 * intl_t2, 0.25, 0.42))
             sv_aff = max(sv_aff, aff_floor)
-            d_aff = max(d_aff, aff_floor)
-            g_aff = max(g_aff, aff_floor - 0.04)
+            d_aff = max(d_aff, aff_floor + 0.03)
+            g_aff = max(g_aff, aff_floor - 0.03)
 
         draw_adv = calculate_draw_advantage(vs, dist, dr, rail, field_size)
         pace_syn = calculate_pace_synergy(ep, dr, n_leaders)
@@ -1239,6 +1269,7 @@ def build_race_feature_matrix(runners, race_meta, snapshot, ignore_jockey=False)
             '精確檔位優勢值': float(draw_adv),
             '步速跑法協同指數': float(pace_syn),
             '休賽新鮮度分數': float(rest_score),
+            '近90日累積疲勞度': float(fatigue_90d),
             '馬匹體重變化偏離': float(bw_delta),
             '初次重點配備加成': float(gear_bonus),
             '綜合貝葉斯騎練指數': float(p_idx),
@@ -2356,8 +2387,10 @@ def _parse_overseas_runs_from_otherhorse(html_text):
                     continue
                 grade_s = (_pick(cl, '級別', '班次', '賽事名稱', '賽事') or '').upper()
                 is_g1 = 'G1' in grade_s or '一級賽' in grade_s
-                runs.append({'date': dt_s, 'pos': pos, 'fs': fs, 'is_g1': is_g1})
-                if len(runs) >= 6:
+                going_s = _pick(cl, '場地狀況', '場地') or ''
+                venue_s = _pick(cl, '馬場', '國家', '地區', '跑道') or ''
+                runs.append({'date': dt_s, 'pos': pos, 'fs': fs, 'is_g1': is_g1, 'going': going_s, 'venue': venue_s})
+                if len(runs) >= 8:
                     break
             if runs:
                 break
@@ -2391,7 +2424,7 @@ def enrich_overseas_runners_form(session, all_cards, snapshot):
             if snapshot['horses'].get(hid) is not None:
                 continue
             c_ent = cache.get(hid)
-            if c_ent is None or (now_ts - float(c_ent.get('ts', 0)) > 86400):
+            if c_ent is None or c_ent.get('v', 1) < 2 or (now_ts - float(c_ent.get('ts', 0)) > 86400):
                 need_fetch.add(hid)
 
     if need_fetch:
@@ -2409,7 +2442,7 @@ def enrich_overseas_runners_form(session, all_cards, snapshot):
 
         with ThreadPoolExecutor(max_workers=6) as ex:
             for hid, runs in ex.map(_fetch_one, list(need_fetch)):
-                cache[hid] = {'ts': now_ts, 'runs': runs}
+                cache[hid] = {'v': 2, 'ts': now_ts, 'runs': runs}
 
         try:
             with open(OVERSEAS_FORM_CACHE_PATH, 'w', encoding='utf-8') as f:
@@ -2442,6 +2475,19 @@ def enrich_overseas_runners_form(session, all_cards, snapshot):
             g1_top3 = sum(1 for _, x in top6 if x.get('is_g1') and x['pos'] <= 3)
             mom = float(np.clip(pcts[0] - pcts[1], -0.8, 0.8)) if len(pcts) >= 2 else 0.0
             rest_d = int((race_dt - top6[0][0]).days)
+            runs_90d = sum(1 for rdt, _ in valid if 1 <= (race_dt - rdt).days <= 90)
+            has_st_exp = any(('沙田' in str(x.get('venue', '')) or '香港' in str(x.get('venue', ''))) and x['pos'] <= 3 for _, x in valid)
+
+            soft_kw = ('軟', '黏', '爛', '重', '不良', '慢', '泥濘')
+            firm_kw = ('好', '快', '良')
+            top3_runs = [x for _, x in top6 if x['pos'] <= 3]
+            soft_t3 = sum(1 for x in top3_runs if any(k in str(x.get('going', '')) for k in soft_kw))
+            firm_t3 = sum(
+                1 for x in top3_runs
+                if any(k in str(x.get('going', '')) for k in firm_kw) and not any(k in str(x.get('going', '')) for k in soft_kw)
+            )
+            soft_t3_ratio = (soft_t3 / len(top3_runs)) if top3_runs else 0.0
+
             form_str = "/".join(str(x['pos']) for _, x in top6)
             r['overseas_form'] = {
                 'runs': len(top6),
@@ -2452,7 +2498,85 @@ def enrich_overseas_runners_form(session, all_cards, snapshot):
                 'g1_top3_rate': round(g1_top3 / len(top6), 3),
                 'momentum': round(mom, 3),
                 'rest_days': rest_d,
+                'runs_90d': runs_90d,
+                'has_st_experience': has_st_exp,
+                'soft_top3_ratio': round(soft_t3_ratio, 2),
+                'firm_top3_count': firm_t3,
                 'form_str': form_str,
             }
             if not r.get('form6') or str(r.get('form6')).strip() in ('-', '--'):
                 r['form6'] = f"海外 {form_str}"
+
+
+def apply_overseas_adaptation_and_fatigue_adjustment(win_probs, runners, meta, snapshot, place_gamma=0.81):
+    """
+    依 2019–2026 香港 G1 歷史實證（本地馬勝率 12.7% vs 海外馬 4.5%），
+    對海外遠征馬進行三項客觀貝氏校準並輸出透明風險標籤（直接寫入 TreeSHAP）：
+    1. 首次作客沙田主場適應折減（短途/一哩折扣大、長途溫和；曾於沙田入前三者豁免）
+    2. 90日密集遠征累積疲勞懲罰（如 90天內連拚 3~5 場硬仗再長途飛行）
+    3. 海外軟地馬轉戰沙田好/快地錯配懲罰
+    """
+    notes_list = [[] for _ in runners]
+    dist = float(meta.get('distance', 1600))
+    going_b = meta.get('going_bucket', 'GOOD')
+    log_p = np.log(np.clip(win_probs, 1e-6, 1.0))
+    any_adj = False
+
+    for i, r in enumerate(runners):
+        hid = str(r.get('horse_id') or '').strip()
+        is_ov = bool((r.get('local_rating') is None and r.get('intl_rating') is not None) or (hid and not hid.upper().startswith('HK_')) or bool(re.search(r'_[A-Z]9\d\d$', hid)))
+        if not is_ov:
+            continue
+
+        mem = snapshot['horses'].get(hid)
+        ov_f = r.get('overseas_form') or {}
+        has_st = bool((mem is not None and mem.get('top3', 0) >= 1) or ov_f.get('has_st_experience'))
+
+        # 1. 首次作客沙田主場適應折扣（依途程分層）
+        if not has_st:
+            if dist <= 1250:
+                st_pen = -0.35
+            elif dist <= 1650:
+                st_pen = -0.24
+            elif dist <= 2050:
+                st_pen = -0.16
+            else:
+                st_pen = -0.10
+            log_p[i] += st_pen
+            any_adj = True
+            notes_list[i].append({
+                'feature': '首次作客沙田適應折減',
+                'impact': round(st_pen * 1.8, 3),
+                'raw': f'{int(dist)}m 首次作客',
+            })
+
+        # 2. 90日密集遠征累積疲勞
+        r90 = int(ov_f.get('runs_90d', 0))
+        if r90 >= 3:
+            fat_pen = -0.26 if r90 >= 4 else -0.14
+            log_p[i] += fat_pen
+            any_adj = True
+            notes_list[i].append({
+                'feature': f'90日密集遠征疲勞 ({r90}戰)',
+                'impact': round(fat_pen * 1.8, 3),
+                'raw': f'近90日出賽{r90}場',
+            })
+
+        # 3. 軟地專家轉戰沙田好/快地錯配
+        if going_b in ('GOOD', 'FAST') and ov_f.get('soft_top3_ratio', 0.0) >= 0.65 and ov_f.get('firm_top3_count', 0) == 0:
+            g_pen = -0.22
+            log_p[i] += g_pen
+            any_adj = True
+            notes_list[i].append({
+                'feature': '海外軟地馬轉戰沙田快地',
+                'impact': round(g_pen * 1.8, 3),
+                'raw': f"軟地上名佔比{int(ov_f['soft_top3_ratio']*100)}%",
+            })
+
+    if not any_adj:
+        return win_probs, discounted_harville_place_probs(win_probs, gamma=place_gamma), notes_list
+
+    log_p -= float(np.max(log_p))
+    adj_w = np.exp(log_p)
+    adj_w = adj_w / float(np.sum(adj_w))
+    return adj_w, discounted_harville_place_probs(adj_w, gamma=place_gamma), notes_list
