@@ -1850,7 +1850,36 @@ function initSmartDates() {
   document.getElementById('bt-hk-date').value = fmtISO(btDefault);
 }
 
+function initPersistentPrefs() {
+  const fields = [
+    ['hk-mkt-w', 'select'],
+    ['hk-apply-bias', 'checkbox'],
+    ['hk-ignore-j', 'checkbox'],
+    ['hk-show-all', 'checkbox'],
+    ['jp-mkt-w', 'select'],
+    ['jp-ignore-j', 'checkbox'],
+    ['jp-show-all', 'checkbox'],
+  ];
+  fields.forEach(([id, kind]) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    try {
+      const saved = localStorage.getItem('tq_pref_' + id);
+      if (saved !== null) {
+        if (kind === 'checkbox') el.checked = (saved === '1');
+        else el.value = saved;
+      }
+      el.addEventListener('change', () => {
+        try {
+          localStorage.setItem('tq_pref_' + id, kind === 'checkbox' ? (el.checked ? '1' : '0') : el.value);
+        } catch (e) {}
+      });
+    } catch (e) {}
+  });
+}
+
 initSmartDates();
+initPersistentPrefs();
 loadStatus();
 </script>
 </body>

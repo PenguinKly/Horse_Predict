@@ -52,10 +52,11 @@ def format_row(cols, widths):
 _CHECKED_EMPTY_HORSES = set()
 
 
-def enrich_missing_runners_on_the_fly(session, all_cards, snapshot):
+def enrich_missing_runners_on_the_fly(session, all_cards, snapshot, cutoff_date=None):
     """
     若排位表中有尚未收錄於本地資料庫的新馬或海外國際賽參戰馬（例如 12/13 浪琴香港國際賽外隊馬），
     自動即時抓取其往績並動態注入記憶快照（同時快取已查過的初出新馬，避免重複全量重建）！
+    傳入 cutoff_date 可嚴格濾除當日已完賽的新結果，杜絕盤中重開 App 的未來資訊洩漏。
     """
     missing_ids = sorted({
         r['horse_id']
@@ -82,8 +83,15 @@ def enrich_missing_runners_on_the_fly(session, all_cards, snapshot):
         from racing_engine import build_inference_snapshot, SNAPSHOT_PATH
         extra_df = pd.concat(extra_frames, ignore_index=True)
         extra_df['日期'] = parse_hkjc_date_series(extra_df['日期']).dt.strftime('%Y-%m-%d')
+        if cutoff_date is not None:
+            cut_iso = pd.to_datetime(cutoff_date).strftime('%Y-%m-%d')
+            extra_df = extra_df[extra_df['日期'] < cut_iso].copy()
+        if extra_df.empty:
+            for hid in missing_ids:
+                _CHECKED_EMPTY_HORSES.add(hid)
+            return snapshot
         # 僅針對新抓到的馬匹增量計算記憶字典並合併進現有 snapshot，耗時 < 0.1 秒！
-        mini_snap = build_inference_snapshot(extra_df, par_dict=snapshot.get('par_dict'), cutoff_date=None)
+        mini_snap = build_inference_snapshot(extra_df, par_dict=snapshot.get('par_dict'), cutoff_date=cutoff_date)
         snapshot['horses'].update(mini_snap.get('horses', {}))
         for k in ('hsv', 'hd', 'hg', 'hj'):
             if k in snapshot and k in mini_snap:

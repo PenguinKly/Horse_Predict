@@ -716,7 +716,7 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
     b_alpha = round(1.0 - mw, 2)
     b_beta = round(mw, 2)
 
-    snapshot = enrich_missing_runners_on_the_fly(session, all_cards, snapshot)
+    snapshot = enrich_missing_runners_on_the_fly(session, all_cards, snapshot, cutoff_date=date_str)
     enrich_overseas_runners_form(session, all_cards, snapshot)
     live_odds = fetch_live_hkjc_odds(date_str, venue, session=session)
     exotic_pools = fetch_live_exotic_pools(date_str, venue, session=session)
@@ -780,13 +780,17 @@ def api_predict_hk(date_str, ignore_jockey=False, market_weight=0.15, apply_bias
         else:
             eff_win_probs, eff_place_probs = ai_win_probs, ai_place_probs
 
-        # 對尚未開跑場次，若使用者開啟『套用今日偏差微調』且當日偏差顯著，進行溫和修正
+        # 嚴格因果跑道偏差微調：無論第 r_no 場是否已完賽，永遠只採計『開跑前 (< r_no)』場次的實測偏差，
+        # 確保同一場比賽完賽前後重開的預測完全一致，不會跑完就自動拔掉偏差、也不會洩漏後續場次！
         bias_applied = False
-        if apply_bias and not is_completed and track_bias.get("active"):
-            eff_win_probs, eff_place_probs = apply_live_track_bias_adjustment(
-                eff_win_probs, runners, snapshot, track_bias, place_gamma=place_gamma
-            )
-            bias_applied = True
+        if apply_bias and live_results:
+            prior_res = {k: v for k, v in live_results.items() if k < r_no}
+            race_bias = analyze_live_track_bias(prior_res, all_cards, snapshot) if prior_res else {"active": False}
+            if race_bias.get("active"):
+                eff_win_probs, eff_place_probs = apply_live_track_bias_adjustment(
+                    eff_win_probs, runners, snapshot, race_bias, place_gamma=place_gamma
+                )
+                bias_applied = True
 
         r_list = []
         for idx, r in enumerate(runners):
@@ -1412,6 +1416,10 @@ class AppRequestHandler(BaseHTTPRequestHandler):
 
     def _send_json(self, obj, code=200):
         def _clean(v):
+            if v is pd.NaT:
+                return None
+            if isinstance(v, (pd.Timestamp, datetime)):
+                return v.strftime("%Y-%m-%d")
             if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
                 return None
             if isinstance(v, dict):
@@ -1422,7 +1430,7 @@ class AppRequestHandler(BaseHTTPRequestHandler):
                 return _clean(v.item())
             return v
 
-        body = json.dumps(_clean(obj), ensure_ascii=False).encode("utf-8")
+        body = json.dumps(_clean(obj), ensure_ascii=False, default=str).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))

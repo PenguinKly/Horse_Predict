@@ -1114,7 +1114,16 @@ def try_map_hkjc_simulcast_zh_names(race_meta, runners, session=None):
         elif jp_n and jp_n in cache:
             r['horse_name_zh'] = cache[jp_n]
 
+    def _norm_jkey(s):
+        s = str(s or "").strip()
+        for a, b in (("豊", "豐"), ("戸", "戶"), ("横", "橫"), ("浜", "濱"), ("斎", "齋"), ("斉", "齊"), ("内", "內"), ("沢", "澤"), ("広", "廣"), ("竜", "龍"), ("幸", "幸"), ("ルメール", "李慕華"), ("スミヨン", "蘇銘倫"), ("モレイラ", "莫雷拉"), ("ムーア", "莫雅"), ("マーカンド", "馬昆"), ("レーン", "連達文"), ("マクドナルド", "麥道朗"), ("デムーロ", "杜滿")):
+            s = s.replace(a, b)
+        return re.sub(r'[\s\.・]+', '', s)
+
+    local_j_by_no = {int(r['horse_no']): _norm_jkey(r.get('jockey_zh') or r.get('jockey') or '') for r in runners}
+
     matched_race = None
+    best_score = (-1, -1)
     for v_code in ('S1', 'S2', 'S3'):
         try:
             resp = sess.post(
@@ -1138,19 +1147,28 @@ def try_map_hkjc_simulcast_zh_names(race_meta, runners, session=None):
             for mtg in ((data.get("data") or {}).get("raceMeetings") or []):
                 for rc in (mtg.get("races") or []):
                     hk_runners = rc.get("runners") or []
-                    if not hk_runners:
+                    if not hk_runners or abs(len(hk_runners) - n_runners) > 2:
                         continue
-                    # 確認是否為日本賽事（name_en 含 (JPN)）且出賽馬匹數相符
                     jpn_cnt = sum(1 for x in hk_runners if "(JPN)" in str(x.get("name_en", "")).upper())
-                    if jpn_cnt >= max(4, len(hk_runners) // 2) and abs(len(hk_runners) - n_runners) <= 2:
+                    if jpn_cnt < max(4, len(hk_runners) // 3):
+                        continue
+                    # 嚴格核對同馬號的騎師姓氏/名字是否一致，杜絕多場越洋賽 (S1-R1~R8) 抓錯場次！
+                    j_hits = 0
+                    for x in hk_runners:
+                        no_s = str(x.get("no", "")).strip()
+                        if not no_s.isdigit():
+                            continue
+                        loc_j = local_j_by_no.get(int(no_s), "")
+                        hk_j = _norm_jkey((x.get("jockey") or {}).get("name_ch", ""))
+                        if loc_j and hk_j and (loc_j[:2] in hk_j or hk_j[:2] in loc_j or loc_j[:1] == hk_j[:1] and len(loc_j) >= 2 and loc_j[:2] == hk_j[:2]):
+                            j_hits += 1
+                    exact_len = 1 if len(hk_runners) == n_runners else 0
+                    sc = (j_hits, exact_len)
+                    if j_hits >= max(4, n_runners // 3) and sc > best_score:
+                        best_score = sc
                         matched_race = hk_runners
-                        break
-                if matched_race:
-                    break
         except Exception:
             continue
-        if matched_race:
-            break
 
     mapped_cnt = 0
     if matched_race:
@@ -1559,7 +1577,8 @@ def fetch_jra_races_from_hkjc_simulcast(date_str, session=None):
 
                     if len(runners) >= 4:
                         matched_cache_cnt = sum(1 for rr in runners if rr['horse_id'])
-                        if md_key in known_g1_by_md and (matched_cache_cnt >= 6 or len(mtg.get("races") or []) == 1):
+                        intl_cnt = sum(1 for rr in runners if rr.get('intl_rating'))
+                        if md_key in known_g1_by_md and (matched_cache_cnt >= 6 or intl_cnt >= 4 or len(mtg.get("races") or []) == 1):
                             title_zh, venue, surf, dist, direction, grade = known_g1_by_md[md_key]
                         else:
                             title_zh = f"日本越洋轉播賽 {v_code} 第 {r_no} 場（馬會備援）"
