@@ -73,6 +73,7 @@ from jra_engine import (
     try_map_hkjc_simulcast_zh_names,
     build_jra_feature_matrix,
     predict_jra_probabilities,
+    apply_jra_soft_going_adjustment,
     explain_jra_predictions,
 )
 from jra_predict import discover_jra_feature_races_with_status
@@ -998,6 +999,9 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
 
         ai_win_probs, ai_place_probs, _ = predict_jra_probabilities(bundle, X_race)
         shap_list = explain_jra_predictions(bundle, X_race, top_k=4)
+        ai_win_probs, ai_place_probs = apply_jra_soft_going_adjustment(
+            ai_win_probs, runners, meta, snapshot, shap_list=shap_list, place_gamma=place_gamma
+        )
 
         live_w_list = [r.get('live_odds') for r in runners]
         benter_active = False
@@ -1108,14 +1112,17 @@ def api_predict_jp(date_str, race_id_raw="", ignore_jockey=False, market_weight=
             'hkjc_simulcast_fallback': '馬會越洋備援',
         }
         surf_zh = f"{meta['venue']}草地 ({meta['direction']}轉)" if meta['surface'] == '芝' else f"{meta['venue']}泥地 ({meta['direction']}轉)"
-        raw_going = str(meta.get('going') or '良')
+        raw_going = str(meta.get('going') or '').strip()
         jp_going_map = {
             '良': ('良馬場 (快/好)', 'FAST'),
-            '稍重': ('稍重 (好/黏)', 'YIELD'),
-            '重': ('重馬場 (黏/軟)', 'YIELD'),
+            '稍重': ('稍重 (好至黏/黏地)', 'YIELD'),
+            '重': ('重馬場 (黏/軟地)', 'YIELD'),
             '不良': ('不良 (大爛地)', 'YIELD'),
         }
-        jp_going_lbl, jp_going_bkt = jp_going_map.get(raw_going, (f'馬場 {raw_going}', 'GOOD'))
+        if not raw_going or raw_going == '待公佈':
+            jp_going_lbl, jp_going_bkt = ('待公佈', 'GOOD')
+        else:
+            jp_going_lbl, jp_going_bkt = jp_going_map.get(raw_going, (f'馬場 {raw_going}', 'GOOD'))
         jp_recs = _build_race_betting_recommendations(r_list, place_gamma=place_gamma)
         races_out.append({
             "race_no": idx_r,

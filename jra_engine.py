@@ -804,6 +804,7 @@ def build_jra_snapshot(raw_df, par_maps=None, cutoff_date=None):
             'left_stats': {int(k): (float(len(g)), float(g['is_top3'].sum())) for k, g in grp.groupby('is_left')},
             'hill_stats': {int(k): (float(len(g)), float(g['is_top3'].sum())) for k, g in grp.groupby('is_hill')},
             'dist_stats': {int(k): (float(len(g)), float(g['is_top3'].sum())) for k, g in grp.groupby('dist_bucket')},
+            'going_stats': {str(k): (float(len(g)), float(g['is_top3'].sum())) for k, g in grp.groupby('going_fast')},
         }
 
     jockeys = {j: (float(len(g)), float(g['is_win'].sum()), float(g['is_top3'].sum())) for j, g in work.groupby('騎手_zh')}
@@ -835,7 +836,13 @@ def parse_past5_cell(cell_text, par_maps):
     surf = surf_m.group(1) if surf_m else '芝'
     dist = float(surf_m.group(2)) if surf_m else 1800.0
 
-    going = 'FAST' if ' 良 ' in txt else 'SOFT'
+    # netkeiba 過去戰績單格馬場標記為 良 / 稍(稍重) / 重 / 不(不良)
+    if re.search(r'(?:\s|^)(不良|稍重|稍|重|不)(?:\s+\d+頭)', txt):
+        going = 'SOFT'
+    elif re.search(r'(?:\s|^)良(?:\s+\d+頭)', txt):
+        going = 'FAST'
+    else:
+        going = 'FAST' if ' 良 ' in txt else 'SOFT'
     t_m = re.search(r'(\d+:\d{2}\.\d)', txt)
     f_sec = parse_jra_time_sec(t_m.group(1)) if t_m else np.nan
 
@@ -883,7 +890,79 @@ def parse_past5_cell(cell_text, par_maps):
         'is_left': 1 if venue in LEFT_TURN_VENUES else 0,
         'is_hill': 1 if venue in STEEP_HILL_VENUES else 0,
         'dist_bucket': int(round(dist / 200.0) * 200),
+        'going': going,
     }
+
+
+def _normalize_jra_going_token(tok):
+    s = str(tok or '').strip()
+    if not s:
+        return ''
+    if '不良' in s or s == '不':
+        return '不良'
+    if '稍重' in s or '稍' in s:
+        return '稍重'
+    if '重' in s:
+        return '重'
+    if '良' in s:
+        return '良'
+    return ''
+
+
+def parse_jra_going_from_netkeiba(soup, d1_text=""):
+    """精準解析 netkeiba .RaceData01 的馬場狀態（含單字簡寫『稍』=稍重、『不』=不良）"""
+    if soup is not None:
+        for sel in ('.RaceData01 .Item03', '.RaceData01 .Item04'):
+            for el in soup.select(sel):
+                t = re.sub(r'[\s/:：馬場]+', '', el.get_text())
+                g = _normalize_jra_going_token(t)
+                if g:
+                    return g
+    d1 = str(d1_text or '')
+    m = re.search(r'(?:馬場[：:]\s*|/\s*(?:予報\s*)?|\s)(不良|稍重|重|稍|不|良)(?=\s|/|$)', d1)
+    if m:
+        return _normalize_jra_going_token(m.group(1))
+    return ''
+
+
+def fetch_yahoo_jra_going(race_id_12, session=None):
+    """向 Yahoo スポーツナビ競馬交叉確認最新官方馬場狀態（良/稍重/重/不良）"""
+    s_rid = str(race_id_12 or '').strip()
+    rid10 = s_rid[2:] if len(s_rid) == 12 else s_rid
+    if len(rid10) != 10 or not rid10.isdigit():
+        return ''
+    sess = session or create_jra_session(4)
+    cache_dir = os.path.join(BASE_DIR, "jra_html_cache")
+    cache_file = os.path.join(cache_dir, f"yahoo_denma_{rid10}.html")
+    html_txt = None
+    now_ts = datetime.now().timestamp()
+    if os.path.exists(cache_file):
+        try:
+            age_sec = now_ts - os.path.getmtime(cache_file)
+            if age_sec < 300:
+                with open(cache_file, "r", encoding="utf-8") as f:
+                    cand = f.read()
+                if re.search(r'馬場[：:]\s*(不良|稍重|重|良)', cand) or age_sec < 90:
+                    html_txt = cand
+        except Exception:
+            html_txt = None
+    if html_txt is None:
+        try:
+            r = sess.get(f"https://sports.yahoo.co.jp/keiba/race/denma/{rid10}/", timeout=6)
+            if r.status_code == 200 and len(r.text) > 1000:
+                html_txt = r.text
+                try:
+                    os.makedirs(cache_dir, exist_ok=True)
+                    with open(cache_file, "w", encoding="utf-8") as f:
+                        f.write(html_txt)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    if not html_txt:
+        return ''
+    m = re.search(r'馬場[：:]\s*(不良|稍重|重|良)', html_txt)
+    return m.group(1) if m else ''
 
 
 def fetch_jra_shutuba_past(race_id, par_maps, session=None):
@@ -901,9 +980,12 @@ def fetch_jra_shutuba_past(race_id, par_maps, session=None):
     if os.path.exists(cache_file):
         try:
             age_sec = now_ts - os.path.getmtime(cache_file)
-            if age_sec < 1800:  # 30 分鐘內直接使用快取，避免頻繁請求觸發 netkeiba 限流
+            if age_sec < 600:  # 10 分鐘快取；若尚無馬場狀態則縮短為 90 秒以便即時捕捉公佈
                 with open(cache_file, "r", encoding="utf-8") as f:
-                    txt = f.read()
+                    cand = f.read()
+                has_going_tag = bool(re.search(r'class=["\']Item0[34]["\'][^>]*>\s*(?:不良|稍重|稍|重|不|良)', cand))
+                if has_going_tag or age_sec < 90:
+                    txt = cand
         except Exception:
             txt = None
 
@@ -946,8 +1028,10 @@ def fetch_jra_shutuba_past(race_id, par_maps, session=None):
     distance = int(surf_m.group(2)) if surf_m else 2000
     venue = JRA_VENUE_MAP.get(str(race_id)[4:6], '東京')
     direction = '左' if ('左' in d1 or venue in LEFT_TURN_VENUES) else '右'
-    going_m = re.search(r'(良|稍重|重|不良)', d1)
-    going = going_m.group(1) if going_m else '良'
+    going = parse_jra_going_from_netkeiba(soup, d1)
+    # 若 netkeiba 尚未標出馬場狀態，即時向 Yahoo スポーツナビ競馬交叉確認（避免誤判成良馬場）
+    if not going:
+        going = fetch_yahoo_jra_going(race_id, session=sess)
 
     # 僅在 .RaceName 標題區塊內判斷級別，避免誤判馬匹過去5戰的 G1 圖示
     grade = 'OP'
@@ -1593,7 +1677,7 @@ def fetch_jra_races_from_hkjc_simulcast(date_str, session=None):
                             'surface': surf,
                             'distance': dist,
                             'direction': direction,
-                            'going': '良',
+                            'going': '',
                             'grade': grade,
                             'source': 'hkjc_simulcast_fallback',
                         }
@@ -1692,9 +1776,12 @@ def fetch_jra_denma_from_yahoo(race_id_12, session=None):
     now_ts = datetime.now().timestamp()
     if os.path.exists(cache_file):
         try:
-            if now_ts - os.path.getmtime(cache_file) < 600:  # 10 分鐘快取
+            age_sec = now_ts - os.path.getmtime(cache_file)
+            if age_sec < 600:  # 10 分鐘快取；若尚為「馬場：-」則縮短為 90 秒
                 with open(cache_file, "r", encoding="utf-8") as f:
-                    html_txt = f.read()
+                    cand = f.read()
+                if re.search(r'馬場[：:]\s*(不良|稍重|重|良)', cand) or age_sec < 90:
+                    html_txt = cand
         except Exception:
             html_txt = None
 
@@ -1739,8 +1826,8 @@ def fetch_jra_denma_from_yahoo(race_id_12, session=None):
     distance = int(dist_m.group(1)) if dist_m else 2000
     venue = JRA_VENUE_MAP.get(rid10[2:4], '東京')
     direction = '左' if ('左' in full_head or venue in LEFT_TURN_VENUES) else '右'
-    going_m = re.search(r'馬場[：:]\s*(良|稍重|重|不良)', full_head)
-    going = going_m.group(1) if going_m else '良'
+    going_m = re.search(r'馬場[：:]\s*(不良|稍重|重|良)', full_head)
+    going = going_m.group(1) if going_m else ''
 
     jp_hid_map = _get_jp_name_to_hid_map()
     runners = []
@@ -1906,6 +1993,73 @@ def predict_jra_probabilities(model_bundle, X_race):
     return win_probs, place_probs, comb
 
 
+def apply_jra_soft_going_adjustment(win_probs, runners, race_meta, snapshot, shap_list=None, place_gamma=0.81):
+    """
+    【日本道惡 / 黏軟地適應力貝葉斯修正】
+    當 JRA 官方馬場狀態為『稍重 / 重 / 不良』時，結合每匹馬在重賞資料庫與近5仗之
+    非良馬場實績 (SOFT runs/top3)，以及海外遠征歐系草地馬對軟地適應先驗，
+    對勝率進行嚴格因果的對數幾率微調，並同步寫入 TreeSHAP 解釋！
+    """
+    raw_going = str((race_meta or {}).get('going') or '').strip()
+    sev_map = {'稍重': 0.55, '重': 0.85, '不良': 1.00}
+    sev = sev_map.get(raw_going, 0.0)
+    if sev <= 0.0 or not runners or len(win_probs) != len(runners):
+        return win_probs, discounted_harville_place_probs(win_probs, gamma=place_gamma)
+
+    horses_mem = (snapshot or {}).get('horses') or {}
+    log_p = np.log(np.clip(np.asarray(win_probs, dtype=float), 1e-6, 1.0))
+    deltas = np.zeros(len(runners), dtype=float)
+
+    for idx, r in enumerate(runners):
+        hid = str(r.get('horse_id') or '')
+        mem = horses_mem.get(hid) or {}
+        gs = mem.get('going_stats') or {}
+        m_sr, m_s3 = gs.get('SOFT', (0.0, 0.0))
+
+        p5 = r.get('past5') or []
+        p_sr = sum(1.0 for k in p5 if k.get('going') == 'SOFT')
+        p_s3 = sum(1.0 for k in p5 if k.get('going') == 'SOFT' and int(k.get('rank', 99)) <= 3)
+
+        soft_runs = max(float(m_sr), float(p_sr))
+        soft_top3 = max(float(m_s3), float(p_s3))
+
+        is_overseas = bool(len(hid) >= 6 and hid[4:6] == '19')
+        delta = 0.0
+        reason_lbl = None
+
+        if soft_runs >= 1.0:
+            # 貝葉斯平滑道惡入位率 vs 基準 0.285
+            soft_rate = (soft_top3 + 1.0) / (soft_runs + 3.5)
+            raw_edge = (soft_rate - 0.285) * 1.45 * sev
+            delta = float(np.clip(raw_edge, -0.32 * sev, 0.36 * sev))
+            if delta >= 0.04:
+                reason_lbl = f'道惡/黏地適性({int(soft_top3)}/{int(soft_runs)}入位)'
+            elif delta <= -0.04:
+                reason_lbl = f'道惡/黏地往績偏弱({int(soft_top3)}/{int(soft_runs)})'
+        elif is_overseas:
+            # 歐洲/海外遠征馬慣跑變化地，於日本稍重/重馬場略佔優勢
+            delta = float(0.12 * sev)
+            reason_lbl = '海外遠征變化地適應'
+
+        deltas[idx] = delta
+        if shap_list is not None and idx < len(shap_list) and reason_lbl and abs(delta) >= 0.04:
+            item = {'feature': reason_lbl, 'impact': round(float(delta), 3), 'raw': round(float(soft_top3 / max(soft_runs, 1.0)), 2)}
+            if delta > 0:
+                shap_list[idx]['pros'] = sorted(shap_list[idx]['pros'] + [item], key=lambda x: x['impact'], reverse=True)[:4]
+            else:
+                shap_list[idx]['cons'] = sorted(shap_list[idx]['cons'] + [item], key=lambda x: x['impact'])[:4]
+
+    if float(np.max(np.abs(deltas))) < 1e-4:
+        return win_probs, discounted_harville_place_probs(win_probs, gamma=place_gamma)
+
+    adj_log = log_p + deltas
+    adj_log = adj_log - np.max(adj_log)
+    ex = np.exp(adj_log)
+    new_win = ex / np.sum(ex)
+    new_pla = discounted_harville_place_probs(new_win, gamma=place_gamma)
+    return new_win, new_pla
+
+
 def load_jra_bundle():
     if not os.path.exists(JRA_BUNDLE_PATH):
         raise FileNotFoundError("找不到日本 JRA 模型檔 jra_ai_bundle.pkl，請先執行訓練！")
@@ -1918,7 +2072,10 @@ def load_or_build_jra_snapshot(force_rebuild=False):
         if os.path.getmtime(JRA_SNAPSHOT_PATH) >= os.path.getmtime(JRA_DB_PATH):
             try:
                 with open(JRA_SNAPSHOT_PATH, "rb") as f:
-                    return pickle.load(f)
+                    snap = pickle.load(f)
+                sample_h = next(iter((snap.get('horses') or {}).values()), None)
+                if sample_h is None or 'going_stats' in sample_h:
+                    return snap
             except Exception:
                 pass
     raw_df = pd.read_csv(JRA_DB_PATH, dtype={'race_id': str, 'horse_id': str}, low_memory=False)
